@@ -1,6 +1,6 @@
 # Corde Aeree — Specifica requisiti, tracciabilità e rischi
 
-Autore: Emanuele Ruffaldi · Versione: 0.5.1
+Autore: Emanuele Ruffaldi · Versione: 0.5.2
 
 ## 1. Requisiti utente (UR)
 
@@ -46,6 +46,7 @@ Autore: Emanuele Ruffaldi · Versione: 0.5.1
 | SR-018 | «Forza note standard»: scala almeno cromatica e lunghezza agganciata alla nota esatta (capo fisso, l'altro scorre lungo la direzione), anche quando si allunga una corda; all'attivazione aggancia le corde esistenti. Nuova scala «Chitarra» (Mi La Re Sol Si, tonica ignorata). | UR-016 |
 | SR-019 | Viso disattivato di default (anche per opzioni salvate prima della v0.5): il modello Face Landmarker si scarica solo alla prima attivazione. | UR-006 |
 | SR-020 | Robustezza: il ciclo di disegno si riprogramma per primo e un errore in un fotogramma non lo ferma (messaggio una sola volta); massimo 24 pizzichi per fotogramma; massimo 40 voci audio (la più vecchia sfuma); cache dei campioni limitata a ~24 MB con LRU; il playback dopo una pausa >250 ms riprende senza recuperare le note perse; dopo il background (telefono bloccato, scheda nascosta) video e camera vengono ripresi o riaperti automaticamente. | UR-008 |
+| SR-021 | Più persone e tracking bloccato: su computer MediaPipe cerca fino a 4 mani e l'app usa le 2 più vicine (più grandi), su telefono 2; etichette duplicate rese uniche. Landmark identici per 45 fotogrammi (mano «fantasma» rimasta agganciata) → azzeramento del tracking interno. 5 errori consecutivi del riconoscitore (es. contesto GPU perso) → ricostruzione su CPU con messaggio, invece di restare muto. | UR-005 |
 | SR-010 | Layout responsive (dock su due righe sotto 640 px), safe-area iOS, nessuno scroll orizzontale. | UR-008 |
 
 ## 3. Requisiti di sottosistema (SSR) e matrice di tracciabilità
@@ -85,6 +86,8 @@ Autore: Emanuele Ruffaldi · Versione: 0.5.1
 | SSR-MENU-3 | Due archi, voce lenta per Pulisci | SR-017 | `SSR-MENU-3 due archi e voce lenta per l'azione distruttiva` |
 | SSR-MENU-4 | Colonne sul lato opposto, dentro lo schermo, lato fisso | SR-012 | `SSR-MENU-4 …` (2 test) |
 | SSR-REC-3 | Nessun recupero di note dopo una pausa lunga | SR-020 | `SSR-REC-3 dopo una pausa lunga il loop non recupera le note perse` |
+| SSR-TRK-5 | Scelta delle 2 mani più vicine, etichette uniche | SR-021 | `SSR-TRK-5 con più di 2 mani si usano le 2 più vicine, etichette uniche` |
+| SSR-TRK-6 | Rilevamento del tracking congelato | SR-021 | `SSR-TRK-6 landmark identici per 45 fotogrammi…` |
 | SSR-PKG-1 | Codifica/decodifica Base64 UTF-8 del payload | SR-009 | `SSR-PKG-1 codifica/decodifica base64 UTF-8` |
 
 SR-005, SR-006, SR-012, SR-013 sono verificati end-to-end da `scripts/e2e/menu.cjs`: Chromium con camera finta e MediaPipe sostituito da `fake_mediapipe_live.mjs`, pilotato dal test con mani simulate. Controlli (19): palmo sinistro apre il menu sul lato destro dello schermo, palmo destro e dorso no; viso spento di default; scelta di «Disegna»; corda a due pinch fissata solo dopo il conto alla rovescia; doppia apertura annulla; pinch singolo non crea; in «Suona» pinch e pugno non aprono operazioni e l'indice pizzica; Riordina ordina dal grave all'acuto; Pulisci ignora una permanenza breve e scatta con quella lunga; nessun errore console. Il doppio tocco di «Pulisci» in touch è verificato con Playwright mobile. SR-010 verificato con screenshot Playwright a 1280×800 e iPhone 13 (overflow orizzontale = 0). Il tracking reale con i modelli MediaPipe va provato a mano su HTTPS.
@@ -110,4 +113,5 @@ SR-005, SR-006, SR-012, SR-013 sono verificati end-to-end da `scripts/e2e/menu.c
 | Blocco dell'app al ritorno dal background con il loop attivo: tutte le note perse suonate insieme (riprodotto: 882 ms di blocco dopo 10 min, con pause più lunghe blocco totale). | SR-020 | Recupero disattivato oltre 250 ms, limite di voci e di pizzichi per fotogramma. Verificato da `scripts/e2e/stress.cjs`: 60 fps subito dopo un salto di 10 minuti. |
 | Schermo congelato dopo un errore in un fotogramma. | SR-020 | Ciclo riprogrammato prima del lavoro, eccezioni catturate. |
 | Camera ferma dopo il blocco del telefono. | SR-020 | Watchdog: riprende il video in pausa e riapre la traccia chiusa (verificato con Playwright). |
+| Tracking che si blocca quando più persone si alternano (MediaPipe resta agganciato alle mani della prima persona o a una mano fantasma). | SR-021 | 4 mani cercate e scelta delle 2 più vicine, azzeramento su congelamento, ricostruzione su errori. `scripts/e2e/chaos.cjs`: 30 s di mani che compaiono e spariscono con etichette scambiate, poi verifica che non resti nulla appeso e che menu, corde e ricostruzione funzionino. Il comportamento interno del modello reale va verificato dal vivo. |
 | Parsing del payload Base64 blocca il primo render. | SR-009 | Payload in `<script type="text/plain">`, decodifica dopo DOMContentLoaded, caricamento come modulo da Blob URL. |

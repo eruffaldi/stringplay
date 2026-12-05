@@ -13,9 +13,11 @@ function hand(cx, cy, mode, right) {
   return lm;
 }
 export const FilesetResolver = { forVisionTasks: async () => ({}) };
-export const HandLandmarker = { createFromOptions: async () => ({
+export const HandLandmarker = { createFromOptions: async () => { window.__fakeCreates = (window.__fakeCreates || 0) + 1; return {
+  setOptions() { window.__fakeResets = (window.__fakeResets || 0) + 1; },
   detectForVideo() {
+    if (window.__fakeThrow > 0) { window.__fakeThrow--; throw new Error('contesto GPU perso (simulato)'); }
     const hs = window.__fakeHands || [];
     return { landmarks: hs.map(h => hand(h.cx, h.cy, h.mode, h.right)), handedness: hs.map(h => [{ categoryName: h.label }]) };
-  }, close() {} }) };
+  }, close() {} }; } };
 export const FaceLandmarker = { createFromOptions: async () => ({ detectForVideo() { return { faceLandmarks: [] }; }, close() {} }) };

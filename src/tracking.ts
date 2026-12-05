@@ -1,6 +1,7 @@
 // Tracking mani e viso con MediaPipe Tasks Vision, caricato su richiesta da CDN (SR-TRK)
 import type { LM } from './core/gestures';
 import { t } from './i18n';
+import { selectHands, FreezeDetector } from './core/handselect';
 
 export const MP_VERSION = '0.10.14';
 const BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}`;
@@ -11,7 +12,7 @@ export interface TrackedHand { label: string; lm: LM[] }
 export interface TrackFrame { hands: TrackedHand[]; face: LM[] | null }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-type Landmarker = { detectForVideo(v: HTMLVideoElement, t: number): any; close(): void };
+type Landmarker = { detectForVideo(v: HTMLVideoElement, t: number): any; close(): void; setOptions?(o: object): Promise<void> | void };
 
 export class Tracker {
   video: HTMLVideoElement;
@@ -26,6 +27,16 @@ export class Tracker {
   private lastFace: LM[] | null = null;
   delegate = '';
   useFace = false;
+  /** mani cercate da MediaPipe: 4 permette a più persone di alternarsi, poi se ne usano 2 */
+  detectHands = 4;
+  private freeze = new FreezeDetector();
+  private errors = 0;
+  private rebuilding = false;
+  private mkHand: ((delegate: string) => Promise<Landmarker>) | null = null;
+  /** notifiche diagnostiche per l'interfaccia (azzeramento, ricostruzione) */
+  onEvent: (e: 'reset' | 'rebuild' | 'rebuild-failed') => void = () => {};
+  resets = 0;
+  rebuilds = 0;
 
   constructor(video: HTMLVideoElement) { this.video = video; }
 
@@ -60,7 +71,13 @@ export class Tracker {
           } catch (e) { if (delegate === 'CPU') throw e; }
         }
       };
-      this.hand = await mk(mp.HandLandmarker, HAND_MODEL, { numHands: 2, minHandDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+      const handOpts = () => ({ numHands: this.detectHands, minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 });
+      this.hand = await mk(mp.HandLandmarker, HAND_MODEL, handOpts());
+      this.mkHand = async (delegate: string) => {
+        const r = await mp.HandLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetPath: HAND_MODEL, delegate }, runningMode: 'VIDEO', ...handOpts() });
+        this.delegate = delegate;
+        return r;
+      };
       this.mk = (model: string) => mk(mp.FaceLandmarker, model, { numFaces: 1 });
     }
     if (this.useFace) await this.ensureFace(onStatus);
@@ -105,6 +122,26 @@ export class Tracker {
     return this.video.paused || this.stream.getVideoTracks().some(t => t.readyState === 'ended');
   }
 
+  /** riapplicare le opzioni ricostruisce il grafo MediaPipe e ne azzera lo stato di tracking */
+  async resetTracking(): Promise<void> {
+    this.resets++;
+    this.freeze.reset();
+    try { await this.hand?.setOptions?.({ numHands: this.detectHands }); this.onEvent('reset'); } catch { void this.rebuild(this.delegate || 'GPU'); }
+  }
+
+  async rebuild(delegate: string): Promise<void> {
+    if (this.rebuilding || !this.mkHand) return;
+    this.rebuilding = true;
+    this.rebuilds++;
+    try {
+      const old = this.hand;
+      this.hand = await this.mkHand(delegate);
+      try { old?.close(); } catch { /* già chiuso */ }
+      this.errors = 0; this.freeze.reset();
+      this.onEvent('rebuild');
+    } catch { this.onEvent('rebuild-failed'); } finally { this.rebuilding = false; }
+  }
+
   stop(): void {
     this.stream?.getTracks().forEach(t => t.stop());
     this.stream = null;
@@ -119,16 +156,29 @@ export class Tracker {
     this.lastVideoTime = this.video.currentTime;
     this.lastFrameAt = nowMs;
     this.frameNo++;
-    const hr = this.hand.detectForVideo(this.video, nowMs);
-    const hands: TrackedHand[] = (hr.landmarks ?? []).map((lm: LM[], i: number) => ({
+    if (this.rebuilding) return null;
+    let hr: any;
+    try {
+      hr = this.hand.detectForVideo(this.video, nowMs);
+      this.errors = 0;
+    } catch (err) {
+      // SR-TRK-7: errori ripetuti (es. contesto GPU perso) → si ricrea il riconoscitore su CPU invece di restare muti
+      console.warn('detectForVideo', err);
+      if (++this.errors >= 5) void this.rebuild('CPU');
+      return null;
+    }
+    const raw: TrackedHand[] = (hr.landmarks ?? []).map((lm: LM[], i: number) => ({
       label: hr.handedness?.[i]?.[0]?.categoryName ?? hr.handednesses?.[i]?.[0]?.categoryName ?? `H${i}`,
       lm,
     }));
-    // due mani con la stessa etichetta: distinguile per indice
-    if (hands.length === 2 && hands[0].label === hands[1].label) hands[1].label += '2';
+    // SR-TRK-6: mano fantasma congelata → azzera il tracking interno di MediaPipe
+    if (this.freeze.update(raw.map(h => h.lm))) void this.resetTracking();
+    const hands = selectHands(raw, 2);
     if (this.face && this.useFace && this.frameNo % 2 === 0) {
-      const fr = this.face.detectForVideo(this.video, nowMs);
-      this.lastFace = fr.faceLandmarks?.[0] ?? null;
+      try {
+        const fr = this.face.detectForVideo(this.video, nowMs);
+        this.lastFace = fr.faceLandmarks?.[0] ?? null;
+      } catch { this.lastFace = null; }
     }
     if (!this.useFace) this.lastFace = null;
     return { hands, face: this.lastFace };

@@ -57,6 +57,9 @@ const canvas = $<HTMLCanvasElement>('canvas');
 const ctx = canvas.getContext('2d')!;
 const video = $<HTMLVideoElement>('video');
 const tracker = new Tracker(video);
+// su telefono 2 mani (più leggero), su computer 4 così più persone possono alternarsi
+tracker.detectHands = matchMedia('(pointer: coarse)').matches ? 2 : 4;
+tracker.onEvent = e => { if (e === 'rebuild') toast(tr('trackRebuilt'), false, 3000); else if (e === 'rebuild-failed') toast(tr('trackFailed'), true, 6000); };
 let W = 0, Hh = 0, DPR = 1;
 
 const hueFor = (f: number) => ((freqToMidi(f) % 12) / 12) * 300 + 20;
@@ -914,7 +917,7 @@ requestAnimationFrame(frame);
 // aggancio per i test end-to-end (solo con ?debug nell'URL)
 if (/[?&]debug\b/.test(location.search)) {
   (window as unknown as Record<string, unknown>).__sp = {
-    menu, inter, store, MENU_ITEMS, hands, recorder, player, audio,
+    menu, inter, store, MENU_ITEMS, hands, recorder, player, audio, tracker,
     toNorm(p: Vec) {
       const { w, h } = tracker.videoSize;
       const sc = Math.max(W / w, Hh / h), dw = w * sc, dh = h * sc;

@@ -3,6 +3,7 @@ import { segIntersect, pointSegDist, pointInPolygon, mapCover } from '../core/ge
 import { StringStore, freqForLength, quantize, freqToMidi, noteName, Tuning, snapEndpoints, arrangeLayout } from '../core/strings';
 import { karplusStrong, mulberry32 } from '../core/synth';
 import { HandGesture, extendedFingers, mouthOpen, headRoll, palmFacing, isUserLeft, imageChiralityLeft, LM } from '../core/gestures';
+import { selectHands, FreezeDetector, handArea } from '../core/handselect';
 import { PalmMenu, layoutFan, layoutRings, layoutSide } from '../core/palmmenu';
 import { Recorder, Player, eventsInWindow, NoteEvent } from '../core/recorder';
 import { Interaction } from '../core/interaction';
@@ -456,5 +457,28 @@ describe('v0.5.1: robustezza', () => {
     for (let t = 16 + 10 * 60 * 1000 + 16; t < 16 + 10 * 60 * 1000 + 1016; t += 16) n += p.tick(r, t).due.length;
     expect(n).toBeGreaterThanOrEqual(48);
     expect(n).toBeLessThanOrEqual(52);
+  });
+});
+
+describe('v0.5.2: più persone e tracking bloccato', () => {
+  const scaled = (k: number, dx = 0) => hand({}).map(p => ({ x: 0.5 + (p.x - 0.5) * k + dx, y: 0.5 + (p.y - 0.5) * k }));
+  it('SSR-TRK-5 con più di 2 mani si usano le 2 più vicine, etichette uniche', () => {
+    const far = { label: 'Right', lm: scaled(0.5, -0.3) }, near1 = { label: 'Right', lm: scaled(1.2) }, near2 = { label: 'Left', lm: scaled(1.0, 0.2) }, far2 = { label: 'Left', lm: scaled(0.4, 0.3) };
+    expect(handArea(near1.lm)).toBeGreaterThan(handArea(far.lm));
+    const sel = selectHands([far, near1, far2, near2], 2);
+    expect(sel.map(h => h.lm)).toEqual([near1.lm, near2.lm]);
+    expect(selectHands([near1, far], 2).map(h => h.label)).toEqual(['Right', 'Right2']);
+  });
+  it('SSR-TRK-6 landmark identici per 45 fotogrammi = tracking congelato; il tremolio no', () => {
+    const f = new FreezeDetector(45);
+    const lm = hand({});
+    let fired = 0;
+    for (let i = 0; i < 46; i++) if (f.update([lm])) fired++;
+    expect(fired).toBe(1);
+    const g = new FreezeDetector(45);
+    let n = 0;
+    for (let i = 0; i < 200; i++) if (g.update([lm.map(p => ({ x: p.x + (i % 2) * 1e-3, y: p.y }))])) n++;
+    expect(n).toBe(0);
+    expect(g.update([])).toBe(false);
   });
 });
