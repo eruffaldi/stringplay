@@ -1,6 +1,6 @@
 # StringPlay — Corde Aeree / Air Strings
 
-**Emanuele Ruffaldi** · v0.2.0
+**Emanuele Ruffaldi** · v0.3.0
 
 ▶ **Prova / Try it:** https://eruffaldi.github.io/stringplay/
 
@@ -16,7 +16,10 @@ Un solo file HTML, nessun server necessario per la parte touch.
 - **Suono**: sintesi Karplus-Strong in Web Audio, brillantezza dalla velocità del gesto, timbro dal punto di pizzico, panorama stereo dalla posizione, riverbero, compressore.
 - **Strumenti** (uguali per touch e mani): Suona · Disegna · Sposta/accorda · Cancella · Gruppo (lazo).
 - **Touch**: un dito suona/disegna; due dita in «Disegna» tendono una corda tra le dita; pressione lunga su una corda la afferra; doppio tocco la cancella.
-- **AR (pulsante «Attiva tracking»)**: MediaPipe Hand + Face Landmarker; marker e segmenti delle mani e del viso; indice teso pizzica, mano aperta = strum con tutte le dita, pinch = strumento attivo, pinch con due mani = corda tesa tra le mani, pugno = raccoglie e sposta un gruppo, palmo fermo = cancella.
+- **AR (pulsante «Attiva tracking»)**: MediaPipe Hand + Face Landmarker, marker e segmenti di mani e viso.
+  - **Menu sul palmo**: gira il palmo della mano sinistra verso la camera e compare un ventaglio (Suona, Disegna, Sposta, Cancella, Gruppo, Rec, Play); scegli con l'indice destro tenuto fermo su un'icona o con un pinch. La mano del menu si può cambiare nelle opzioni.
+  - **Nuova corda**: pinch con entrambe le mani, allarga, rilascia. Un pinch da solo resta in attesa (anello pulsante) e non crea nulla.
+  - Indice teso pizzica, mano aperta = strum con tutte le dita, pinch su una corda = afferra/sposta (sul capo la riaccorda), pugno = raccoglie e sposta un gruppo, palmo fermo = cancella.
 - **Registrazione**: Rec, Play, Loop; gli eventi restano legati alle corde (se sposti o riaccordi, il playback segue la nota registrata).
 - **Persistenza**: scena, registrazione e opzioni in localStorage; export/import JSON.
 - **Bilingue**: italiano e inglese (pulsante IT/EN, menu Lingua nelle opzioni, tasto `L`); all'avvio segue la lingua del browser e poi ricorda la scelta. Anche i nomi delle note cambiano (Do/C).
@@ -57,10 +60,11 @@ src/
   index.ts             UI, rendering canvas, input
   index.html           shell + CSS
 scripts/bundle.ts      esbuild → Base64 → singolo HTML (--pages: anche index.html in root)
-scripts/e2e/ar.cjs     test end-to-end AR con camera finta e landmark simulati (Playwright)
+scripts/e2e/menu.cjs   test end-to-end AR (Playwright): camera finta e mani simulate pilotate dal test
+  core/palmmenu.ts     menu a ventaglio sul palmo (apertura, permanenza, pinch)
 ```
 
-**Strategia di payload: Base64** (opzione A, decodifica più rapida). Il bundle è ~42 KiB, quindi il guadagno di Base85 (~8%) sarebbe trascurabile. Il payload sta in `<script id="app-payload" type="text/plain">`, viene decodificato dopo `DOMContentLoaded` e caricato come modulo ES da Blob URL, così la shell e il CSS si disegnano subito.
+**Strategia di payload: Base64** (opzione A, decodifica più rapida). Il bundle è ~49 KiB, quindi il guadagno di Base85 (~8%) sarebbe trascurabile. Il payload sta in `<script id="app-payload" type="text/plain">`, viene decodificato dopo `DOMContentLoaded` e caricato come modulo ES da Blob URL, così la shell e il CSS si disegnano subito.
 
 Requisiti, tracciabilità test e rischi: vedi [SPEC.md](SPEC.md).
 

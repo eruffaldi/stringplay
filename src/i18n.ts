@@ -31,8 +31,10 @@ const it = {
   ],
   helpHands: 'Mani (AR, dopo «Attiva tracking»)',
   helpHandsList: [
+    '<b>Menu</b>: gira il palmo della mano sinistra verso la camera; con la destra scegli strumento, Rec o Play tenendo l\'indice sopra un\'icona o con un pinch.',
+    '<b>Nuova corda</b>: pinch con entrambe le mani, allarga e rilascia: la corda resta tesa tra i due pinch.',
     'L\'indice teso pizzica le corde che attraversa; a mano aperta suonano tutte le dita.',
-    '<b>Pinch</b> pollice-indice: esegue lo strumento attivo (in «Suona» afferra e sposta). In «Disegna», pinch con due mani: la corda si tende tra le due mani.',
+    '<b>Pinch</b> con una mano su una corda: la afferra e sposta (sul capo la riaccorda); in «Cancella» e «Gruppo» esegue lo strumento.',
     '<b>Pugno</b> vicino alle corde: le raccoglie in un gruppo e le trascina.',
     '<b>Palmo aperto fermo</b> su una corda per un attimo: la cancella.',
     'Viso: bocca aperta = volume, testa inclinata = vibrato.',
@@ -51,6 +53,9 @@ const it = {
   stCamera: 'Richiesta camera…', stModels: 'Caricamento modelli MediaPipe…', stFace: 'Caricamento modello viso…',
   harpAdded: 'Arpa aggiunta: è un gruppo, si sposta tutta insieme', stringsCleared: 'Corde rimosse', recCleared: 'Registrazione cancellata',
   imported: 'Importate {n} corde', badFile: 'File non valido: {e}',
+  palmMenu: 'Menu sul palmo', menuHand: 'Mano del menu', handLeft: 'Sinistra', handRight: 'Destra', oneHandDraw: 'Corda anche con una mano',
+  menuNote: 'Gira il palmo della mano del menu verso la camera: compare il menu, sceglie l\'altra mano (indice fermo o pinch). Se si apre con la mano sbagliata, cambia «Mano del menu».',
+  pinchOther: 'Pinch con l\'altra mano',
   canvasLabel: 'Area delle corde', toolsLabel: 'Strumenti',
 };
 
@@ -87,8 +92,10 @@ const en: Dict = {
   ],
   helpHands: 'Hands (AR, after «Start tracking»)',
   helpHandsList: [
+    '<b>Menu</b>: turn your left palm towards the camera; with the right hand pick a tool, Rec or Play by holding the index finger over an icon or pinching.',
+    '<b>New string</b>: pinch with both hands, spread and release: the string stays stretched between the two pinches.',
     'An extended index finger plucks the strings it crosses; with an open hand every finger plays.',
-    'Thumb–index <b>pinch</b>: runs the active tool (in «Pluck» it grabs and moves). In «Draw», pinch with both hands: the string stretches between them.',
+    'One-hand <b>pinch</b> on a string grabs and moves it (on an end it retunes); in «Erase» and «Group» it runs the tool.',
     '<b>Fist</b> near strings: gathers them into a group and drags them.',
     '<b>Open palm held still</b> on a string for a moment: deletes it.',
     'Face: open mouth = volume, tilted head = vibrato.',
@@ -106,6 +113,9 @@ const en: Dict = {
   stCamera: 'Requesting camera…', stModels: 'Loading MediaPipe models…', stFace: 'Loading face model…',
   harpAdded: 'Harp added: it is a group, it moves as one', stringsCleared: 'Strings removed', recCleared: 'Recording deleted',
   imported: 'Imported {n} strings', badFile: 'Invalid file: {e}',
+  palmMenu: 'Palm menu', menuHand: 'Menu hand', handLeft: 'Left', handRight: 'Right', oneHandDraw: 'One-hand strings too',
+  menuNote: 'Turn the menu hand palm towards the camera: the menu appears, the other hand picks (hold the index finger or pinch). If it opens with the wrong hand, change «Menu hand».',
+  pinchOther: 'Pinch with the other hand',
   canvasLabel: 'String area', toolsLabel: 'Tools',
 };
 

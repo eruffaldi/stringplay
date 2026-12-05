@@ -78,6 +78,28 @@ export class HandGesture {
   reset(): void { this.pinching = false; this.pose = 'none'; this.candidate = 'none'; }
 }
 
+/**
+ * SSR-GES-3: palmo rivolto verso la camera.
+ * Prodotto vettoriale (polso→nocca indice) × (polso→nocca mignolo) nel piano immagine (y verso il basso):
+ * per la mano sinistra reale con il palmo verso la camera è positivo, per la destra negativo.
+ * `isLeft` è la mano reale dell'utente. Margine normalizzato per evitare commutazioni con la mano di taglio.
+ */
+export function palmFacing(lm: LM[], isLeft: boolean, margin = 0.12): boolean {
+  const w = lm[H.WRIST], a = lm[5], b = lm[17];
+  const cross = (a.x - w.x) * (b.y - w.y) - (a.y - w.y) * (b.x - w.x);
+  const s = handSize(lm);
+  return (isLeft ? cross : -cross) / (s * s) > margin;
+}
+
+/**
+ * SSR-GES-4: mano reale dell'utente dall'etichetta MediaPipe.
+ * MediaPipe assume un'immagine specchiata: con i fotogrammi grezzi della camera frontale le etichette sono invertite.
+ */
+export function isUserLeft(label: string, frontCamera: boolean): boolean {
+  const l = label.startsWith('Left');
+  return frontCamera ? !l : l;
+}
+
 /** filtro esponenziale semplice per ridurre il tremolio dei landmark */
 export class Smoother {
   private p: Vec | null = null;

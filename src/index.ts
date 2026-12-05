@@ -3,7 +3,8 @@
 import { Vec, mapCover, dist, lerp, mid } from './core/geometry';
 import { StringStore, Tuning, noteName, freqToMidi, NOTE_NAMES, freqForLength, Corda, SCALES } from './core/strings';
 import { Interaction, Tool } from './core/interaction';
-import { HandGesture, Smoother, H, HAND_CONNECTIONS, FACE_OVAL, LIPS_OUTER, mouthOpen, headRoll, LM, Pose } from './core/gestures';
+import { HandGesture, HandFrame, Smoother, H, HAND_CONNECTIONS, FACE_OVAL, LIPS_OUTER, mouthOpen, headRoll, palmFacing, isUserLeft, LM, Pose } from './core/gestures';
+import { PalmMenu } from './core/palmmenu';
 import { Recorder, Player, NoteEvent } from './core/recorder';
 import { AudioEngine } from './audio';
 import { Tracker } from './tracking';
@@ -20,10 +21,12 @@ interface Options {
   scale: string; root: number; pitch: number; sustain: number; reverb: number; volume: number; notes: boolean;
   camera: 'user' | 'environment'; mirror: boolean; sens: number; hands: boolean; strum: boolean; palm: boolean; fist: boolean;
   face: boolean; faceMarks: boolean; lang?: Lang;
+  palmMenu: boolean; menuHand: 'left' | 'right'; oneHandDraw: boolean;
 }
 const DEFAULTS: Options = {
   scale: 'pentatonica', root: 0, pitch: 0, sustain: 2.2, reverb: 0.25, volume: 0.8, notes: true,
   camera: 'user', mirror: true, sens: 0.5, hands: true, strum: true, palm: true, fist: true, face: true, faceMarks: true,
+  palmMenu: true, menuHand: 'left', oneHandDraw: false,
 };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -173,41 +176,95 @@ interface HandState {
   g: HandGesture; tip: Smoother; pinch: Smoother; palm: Smoother;
   pose: Pose; pinching: boolean; screen: Vec[]; tipP: Vec; pinchP: Vec; palmP: Vec; palmLast: Vec; palmStill: number;
   fistOp: boolean; lastSeen: number; tips: Vec[];
+  lm: LM[]; f: HandFrame | null; userLeft: boolean; facing: boolean; px: number;
 }
 const hands = new Map<string, HandState>();
 let faceScreen: Vec[] | null = null;
 let faceMouth = 0, faceRoll = 0, exprGain = 1, exprVib = 0;
+
+// menu sul palmo (SR-012): strumenti + registra + play
+type MenuAction = Tool | 'rec' | 'playback';
+const MENU_ITEMS: MenuAction[] = ['play', 'draw', 'move', 'erase', 'group', 'rec', 'playback'];
+const menu = new PalmMenu(MENU_ITEMS.length, 30);
+let menuHandId: string | null = null;
 
 function screenOf(l: LM): Vec {
   const { w, h } = tracker.videoSize;
   return mapCover(l.x, l.y, w, h, W, Hh, opts.mirror && opts.camera === 'user');
 }
 
+function runMenuAction(a: MenuAction): void {
+  if (a === 'rec') toggleRec();
+  else if (a === 'playback') togglePlay();
+  else { setTool(a); toast(tr(('tool_' + a) as 'tool_play'), false, 900); }
+  navigator.vibrate?.(15);
+}
+
+function releaseHand(id: string, hs: HandState): void {
+  inter.cancel(id); if (hs.fistOp) inter.end(id + 'F'); hs.fistOp = false;
+}
+
 function processHands(list: { label: string; lm: LM[] }[], t: number): void {
   const seen = new Set<string>();
+  // 1) stato di ogni mano
   for (const { label, lm } of list) {
     const id = 'h' + label;
     seen.add(id);
     let hs = hands.get(id);
     if (!hs) {
       hs = { g: new HandGesture(opts.sens), tip: new Smoother(0.6), pinch: new Smoother(0.5), palm: new Smoother(0.4), pose: 'none', pinching: false,
-        screen: [], tipP: { x: 0, y: 0 }, pinchP: { x: 0, y: 0 }, palmP: { x: 0, y: 0 }, palmLast: { x: 0, y: 0 }, palmStill: 0, fistOp: false, lastSeen: t, tips: [] };
+        screen: [], tipP: { x: 0, y: 0 }, pinchP: { x: 0, y: 0 }, palmP: { x: 0, y: 0 }, palmLast: { x: 0, y: 0 }, palmStill: 0, fistOp: false, lastSeen: t, tips: [],
+        lm, f: null, userLeft: false, facing: false, px: 100 };
       hands.set(id, hs);
     }
     hs.g.sensitivity = opts.sens;
     hs.lastSeen = t;
+    hs.lm = lm;
     hs.screen = lm.map(screenOf);
-    const f = hs.g.update(lm, t);
-    hs.pose = f.pose; hs.pinching = f.pinching;
+    hs.f = hs.g.update(lm, t);
+    hs.pose = hs.f.pose; hs.pinching = hs.f.pinching;
+    hs.userLeft = isUserLeft(label, opts.camera === 'user');
+    hs.facing = palmFacing(lm, hs.userLeft);
+    hs.px = dist(hs.screen[H.WRIST], hs.screen[H.MIDDLE_MCP]);
     hs.tipP = hs.tip.next(hs.screen[H.INDEX_TIP]);
     hs.pinchP = hs.pinch.next(mid(hs.screen[H.THUMB_TIP], hs.screen[H.INDEX_TIP]));
     const palmRaw = [0, 5, 9, 13, 17].map(i => hs!.screen[i]).reduce((a, b) => ({ x: a.x + b.x / 5, y: a.y + b.y / 5 }), { x: 0, y: 0 });
     hs.palmP = hs.palm.next(palmRaw);
+  }
 
-    // pinch → strumento attivo (in «Suona» il pinch afferra)
-    const tool: Tool = inter.tool === 'play' ? 'move' : inter.tool;
-    if (f.pinchStarted) inter.begin(id, hs.pinchP, t, tool);
-    else if (f.pinching) inter.update(id, hs.pinchP);
+  // 2) menu: la mano scelta (sinistra di default) a palmo aperto verso la camera
+  const live = [...hands.entries()].filter(([id]) => seen.has(id));
+  const wantLeft = opts.menuHand === 'left';
+  const mh = opts.palmMenu ? live.find(([, h]) => h.userLeft === wantLeft && h.pose === 'open' && h.facing) : undefined;
+  const ptr = live.find(([id]) => id !== (mh?.[0] ?? menuHandId));
+  if (mh) menuHandId = mh[0];
+  const wasOpen = menu.open;
+  const sel = menu.update({
+    palm: mh ? mh[1].palmP : null,
+    handPx: mh ? mh[1].px : 100,
+    pointer: ptr ? ptr[1].tipP : null,
+    pinchStarted: !!ptr?.[1].f?.pinchStarted,
+  }, { w: W, h: Hh }, t);
+  if (menu.open && !wasOpen) for (const [id, h] of live) releaseHand(id, h);
+  if (sel != null) runMenuAction(MENU_ITEMS[sel]);
+  if (!menu.open && !mh) menuHandId = null;
+
+  // 3) azioni (sospese mentre il menu è aperto)
+  for (const [id, hs] of live) {
+    const f = hs.f!;
+    const isMenuHand = id === menuHandId;
+    if (menu.open) { inter.pluckTrack(id + 'i', hs.tipP, t, false); [0, 1, 2].forEach(k => inter.pluckTrack(id + 'f' + k, hs.screen[[12, 16, 20][k]], t, false)); continue; }
+
+    // pinch: due mani in pinch = corda tesa tra le due; una mano = strumento attivo
+    if (f.pinchStarted) {
+      const pairing = inter.hasPending(id);
+      if (pairing || inter.tool === 'draw') inter.begin(id, hs.pinchP, t, 'draw', !opts.oneHandDraw || pairing);
+      else {
+        const tool: Tool = inter.tool === 'play' ? 'move' : inter.tool;
+        const op = inter.begin(id, hs.pinchP, t, tool);
+        if (!op) inter.begin(id, hs.pinchP, t, 'draw', true); // pinch nel vuoto: aspetta la seconda mano
+      }
+    } else if (f.pinching) inter.update(id, hs.pinchP);
     if (f.pinchEnded) inter.end(id);
 
     // pugno → raccoglie e trascina
@@ -224,17 +281,19 @@ function processHands(list: { label: string; lm: LM[] }[], t: number): void {
     const armed = !f.pinching && f.pose !== 'fist' && !hs.fistOp && (inter.tool === 'play' || inter.tool === 'draw' || inter.tool === 'move');
     inter.pluckTrack(id + 'i', hs.tipP, t, armed && (f.pose === 'point' || f.pose === 'open' || f.pose === 'none'));
     const others = [H.MIDDLE_TIP, H.RING_TIP, H.PINKY_TIP];
-    hs.tips = others.map(i => hs!.screen[i]);
-    others.forEach((idx, k) => inter.pluckTrack(id + 'f' + k, hs!.screen[idx], t, armed && opts.strum && f.pose === 'open'));
+    hs.tips = others.map(i => hs.screen[i]);
+    others.forEach((idx, k) => inter.pluckTrack(id + 'f' + k, hs.screen[idx], t, armed && opts.strum && f.pose === 'open'));
 
-    // palmo aperto fermo su una corda → cancella
+    // palmo aperto fermo su una corda → cancella (non la mano del menu che mostra il palmo)
     const speed = dist(hs.palmP, hs.palmLast);
     hs.palmLast = hs.palmP;
-    if (opts.palm && f.pose === 'open' && speed < 6 && store.within(hs.palmP, 60).length) {
+    const menuPose = opts.palmMenu && hs.userLeft === wantLeft && hs.facing;
+    if (opts.palm && !menuPose && !isMenuHand && f.pose === 'open' && speed < 6 && store.within(hs.palmP, 60).length) {
       hs.palmStill += 1;
       if (hs.palmStill > 24) { inter.eraseAt(hs.palmP, 60); hs.palmStill = 0; navigator.vibrate?.(20); }
     } else hs.palmStill = Math.max(0, hs.palmStill - 3);
   }
+
   // mani perse: chiude le operazioni aperte
   for (const [id, hs] of hands) {
     if (seen.has(id)) continue;
@@ -421,6 +480,83 @@ function drawLassos(): void {
   }
 }
 
+
+// ---------------- menu sul palmo: disegno ----------------
+const ICONS: Record<MenuAction, { d: string; fill?: boolean; dash?: boolean }> = {
+  play: { d: 'M3 8c6 3 12 3 18 0M3 16c6-3 12-3 18 0M14 12a2 2 0 1 1-4 0a2 2 0 1 1 4 0' },
+  draw: { d: 'M6.5 17.5 17.5 6.5M7 19a2 2 0 1 1-4 0a2 2 0 1 1 4 0M21 5a2 2 0 1 1-4 0a2 2 0 1 1 4 0' },
+  move: { d: 'M12 3v18M3 12h18M12 3l-3 3m3-3 3 3M12 21l-3-3m3 3 3-3M3 12l3-3m-3 3 3 3M21 12l-3-3m3 3-3 3' },
+  erase: { d: 'm16 3 5 5-11 11H5l-2-2 13-14ZM9 21h12M10 9l5 5' },
+  group: { d: 'M8 4h8a5 5 0 0 1 5 5v6a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V9a5 5 0 0 1 5-5Z', dash: true },
+  rec: { d: 'M19 12a7 7 0 1 1-14 0a7 7 0 1 1 14 0Z', fill: true },
+  playback: { d: 'M7 4.5v15l13-7.5z', fill: true },
+};
+const STOP_ICON = 'M6 6h12v12H6z';
+const iconPaths = new Map<string, Path2D>();
+const path2d = (d: string) => { let p = iconPaths.get(d); if (!p) { p = new Path2D(d); iconPaths.set(d, p); } return p; };
+
+function menuLabel(a: MenuAction): string {
+  if (a === 'rec') return recorder.recording ? tr('stop') : tr('rec');
+  if (a === 'playback') return player.playing ? tr('stop') : tr('play');
+  return tr(('tool_' + a) as 'tool_play');
+}
+
+function drawMenu(t: number): void {
+  if (!menu.open) return;
+  ctx.save();
+  // alone sul palmo
+  ctx.fillStyle = 'rgba(242,181,68,.12)';
+  ctx.beginPath(); ctx.arc(menu.anchor.x, menu.anchor.y, 46, 0, Math.PI * 2); ctx.fill();
+  menu.slots.forEach((p, i) => {
+    const a = MENU_ITEMS[i];
+    const active = a === inter.tool || (a === 'rec' && recorder.recording) || (a === 'playback' && player.playing);
+    const hover = i === menu.hover;
+    const flash = i === menu.lastSelected && t - menu.lastSelectedAt < 300;
+    const r = menu.itemR * (hover ? 1.12 : 1);
+    ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 12;
+    ctx.fillStyle = flash ? '#ffffff' : active ? (a === 'rec' ? '#ff4d5e' : '#f2b544') : 'rgba(18,21,28,.88)';
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = hover ? '#f2b544' : 'rgba(255,255,255,.18)'; ctx.lineWidth = hover ? 2.5 : 1;
+    ctx.stroke();
+    if (hover && menu.dwell > 0) {
+      ctx.strokeStyle = '#f2b544'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(p.x, p.y, r + 6, -Math.PI / 2, -Math.PI / 2 + menu.dwell * Math.PI * 2); ctx.stroke();
+    }
+    // icona 24×24 scalata
+    const ic = ICONS[a];
+    const d = a === 'playback' && player.playing ? STOP_ICON : ic.d;
+    const col = active && a !== 'rec' ? '#1b1406' : active ? '#fff' : a === 'rec' ? '#ff4d5e' : '#eef0f4';
+    ctx.save();
+    ctx.translate(p.x - 13, p.y - 13); ctx.scale(26 / 24, 26 / 24);
+    ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    if (ic.dash) ctx.setLineDash([3, 2.5]);
+    if (ic.fill || (a === 'playback')) { ctx.fillStyle = col; ctx.fill(path2d(d)); } else { ctx.strokeStyle = col; ctx.stroke(path2d(d)); }
+    ctx.restore();
+    // etichetta
+    ctx.font = '600 12px system-ui, sans-serif'; ctx.textAlign = 'center';
+    const lab = menuLabel(a), tw = ctx.measureText(lab).width + 10;
+    ctx.fillStyle = 'rgba(12,14,19,.8)'; ctx.fillRect(p.x - tw / 2, p.y + r + 4, tw, 17);
+    ctx.fillStyle = '#eef0f4'; ctx.fillText(lab, p.x, p.y + r + 17);
+  });
+  ctx.restore();
+}
+
+function drawPending(t: number): void {
+  for (const p of inter.pending()) {
+    const k = (Math.sin(t / 180) + 1) / 2;
+    ctx.save();
+    ctx.strokeStyle = `rgba(242,181,68,${0.5 + 0.5 * k})`; ctx.lineWidth = 2; ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.arc(p.x, p.y, 18 + 6 * k, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = '600 12px system-ui, sans-serif'; ctx.textAlign = 'center';
+    const lab = tr('pinchOther'), tw = ctx.measureText(lab).width + 12;
+    ctx.fillStyle = 'rgba(12,14,19,.8)'; ctx.fillRect(p.x - tw / 2, p.y - 52, tw, 20);
+    ctx.fillStyle = '#fff'; ctx.fillText(lab, p.x, p.y - 38);
+    ctx.restore();
+  }
+}
+
 // ---------------- trasporto (SR-REC) ----------------
 const recBtn = $('recBtn'), playBtn = $<HTMLButtonElement>('playBtn'), loopBtn = $('loopBtn'), timeEl = $('time');
 
@@ -482,9 +618,22 @@ function frame(): void {
   for (const p of inter.previews()) drawPreview(p.a, p.b);
   drawLassos();
   drawSparks(t);
-  if (tracker.active) { drawFace(); drawHands(t); }
+  if (tracker.active) { drawFace(); drawHands(t); drawPending(t); drawMenu(t); }
   updateTime(t);
   requestAnimationFrame(frame);
+
+// aggancio per i test end-to-end (solo con ?debug nell'URL)
+if (/[?&]debug\b/.test(location.search)) {
+  (window as unknown as Record<string, unknown>).__sp = {
+    menu, inter, store, MENU_ITEMS,
+    toNorm(p: Vec) {
+      const { w, h } = tracker.videoSize;
+      const sc = Math.max(W / w, Hh / h), dw = w * sc, dh = h * sc;
+      const nx = (p.x - (W - dw) / 2) / dw, ny = (p.y - (Hh - dh) / 2) / dh;
+      return { x: opts.mirror && opts.camera === 'user' ? 1 - nx : nx, y: ny };
+    },
+  };
+}
 }
 
 // ---------------- strumenti ----------------
@@ -578,6 +727,9 @@ bindCheck('oHands', 'hands');
 bindCheck('oStrum', 'strum');
 bindCheck('oPalm', 'palm');
 bindCheck('oFist', 'fist');
+bindCheck('oPalmMenu', 'palmMenu');
+bindSelect('oMenuHand', 'menuHand', false, () => {});
+bindCheck('oOneHand', 'oneHandDraw');
 bindCheck('oFace', 'face', () => { tracker.useFace = opts.face || opts.faceMarks; if (!opts.face) audio.setExpression(1, 0); });
 bindCheck('oFaceMarks', 'faceMarks', () => { tracker.useFace = opts.face || opts.faceMarks; });
 
@@ -666,3 +818,16 @@ refreshTransport();
 updateEmpty();
 try { if (!localStorage.getItem(LS_KEY + '.seen')) { help.classList.add('open'); localStorage.setItem(LS_KEY + '.seen', '1'); } } catch { help.classList.add('open'); }
 requestAnimationFrame(frame);
+
+// aggancio per i test end-to-end (solo con ?debug nell'URL)
+if (/[?&]debug\b/.test(location.search)) {
+  (window as unknown as Record<string, unknown>).__sp = {
+    menu, inter, store, MENU_ITEMS,
+    toNorm(p: Vec) {
+      const { w, h } = tracker.videoSize;
+      const sc = Math.max(W / w, Hh / h), dw = w * sc, dh = h * sc;
+      const nx = (p.x - (W - dw) / 2) / dw, ny = (p.y - (Hh - dh) / 2) / dh;
+      return { x: opts.mirror && opts.camera === 'user' ? 1 - nx : nx, y: ny };
+    },
+  };
+}

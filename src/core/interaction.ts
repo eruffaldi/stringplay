@@ -5,7 +5,7 @@ import { Corda, StringStore } from './strings';
 export type Tool = 'play' | 'draw' | 'move' | 'erase' | 'group';
 
 export type Op =
-  | { kind: 'draw'; start: Vec; end: Vec; t0: number }
+  | { kind: 'draw'; start: Vec; end: Vec; t0: number; pairOnly?: boolean }
   | { kind: 'move'; id: number; last: Vec }
   | { kind: 'stretch'; id: number; end: 'a' | 'b' }
   | { kind: 'erase'; last: Vec }
@@ -55,7 +55,8 @@ export class Interaction {
   forget(id: string): void { this.track.delete(id); }
 
   // ---------- operazioni di manipolazione (SSR-INT-2) ----------
-  begin(id: string, p: Vec, tMs: number, tool: Tool = this.tool): Op | null {
+  /** `pairOnly`: il disegno diventa corda solo se un secondo puntatore si aggancia (default per le mani) */
+  begin(id: string, p: Vec, tMs: number, tool: Tool = this.tool, pairOnly = false): Op | null {
     let op: Op | null = null;
     switch (tool) {
       case 'draw': {
@@ -65,7 +66,7 @@ export class Interaction {
           const o = this.ops.get(otherId) as Extract<Op, { kind: 'draw' }>;
           this.ops.set(otherId, { kind: 'pair', other: id, pos: { ...o.end }, leader: true });
           op = { kind: 'pair', other: otherId, pos: { ...p }, leader: false };
-        } else op = { kind: 'draw', start: { ...p }, end: { ...p }, t0: tMs };
+        } else op = { kind: 'draw', start: { ...p }, end: { ...p }, t0: tMs, pairOnly };
         break;
       }
       case 'play':
@@ -145,7 +146,7 @@ export class Interaction {
     if (!op) return null;
     switch (op.kind) {
       case 'draw':
-        if (dist(op.start, op.end) >= MIN_LEN) { const c = this.store.add(op.start, op.end); this.ev.changed('add'); return c; }
+        if (!op.pairOnly && dist(op.start, op.end) >= MIN_LEN) { const c = this.store.add(op.start, op.end); this.ev.changed('add'); return c; }
         return null;
       case 'pair': {
         const other = this.ops.get(op.other);
@@ -196,13 +197,22 @@ export class Interaction {
   previews(): { a: Vec; b: Vec }[] {
     const out: { a: Vec; b: Vec }[] = [];
     for (const op of this.ops.values()) {
-      if (op.kind === 'draw') out.push({ a: op.start, b: op.end });
+      if (op.kind === 'draw' && !op.pairOnly) out.push({ a: op.start, b: op.end });
       if (op.kind === 'pair' && op.leader) {
         const o = this.ops.get(op.other);
         if (o && o.kind === 'pair') out.push({ a: op.pos, b: o.pos });
       }
     }
     return out;
+  }
+
+  /** pinch in attesa della seconda mano */
+  pending(): Vec[] {
+    return [...this.ops.values()].filter((o): o is Extract<Op, { kind: 'draw' }> => o.kind === 'draw' && !!o.pairOnly).map(o => o.end);
+  }
+
+  hasPending(exceptId: string): boolean {
+    return [...this.ops.entries()].some(([k, o]) => k !== exceptId && o.kind === 'draw');
   }
 
   lassos(): Vec[][] {

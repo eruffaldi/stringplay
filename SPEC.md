@@ -1,6 +1,6 @@
 # Corde Aeree — Specifica requisiti, tracciabilità e rischi
 
-Autore: Emanuele Ruffaldi · Versione: 0.2.0
+Autore: Emanuele Ruffaldi · Versione: 0.3.0
 
 ## 1. Requisiti utente (UR)
 
@@ -14,6 +14,8 @@ Autore: Emanuele Ruffaldi · Versione: 0.2.0
 | UR-006 | L'espressione del viso modula il suono (bocca → volume, inclinazione testa → vibrato). |
 | UR-007 | Registrazione e riproduzione (anche in loop) di ciò che si suona. |
 | UR-009 | Interfaccia bilingue italiano/inglese, commutabile in qualsiasi momento. |
+| UR-010 | In AR si cambia modalità senza toccare lo schermo: il palmo della mano sinistra apre un menu, la destra sceglie. |
+| UR-011 | In AR una nuova corda nasce da due pinch, uno per mano (una mano sola crea confusione). |
 | UR-008 | Un solo file HTML con nome dell'autore, versione e pannello opzioni; funziona anche su cellulare. |
 
 ## 2. Requisiti di sistema (SR)
@@ -30,6 +32,8 @@ Autore: Emanuele Ruffaldi · Versione: 0.2.0
 | SR-008 | La registrazione salva eventi (tempo, corda, frequenza, velocità, pan, posizione); il player li riemette con o senza loop. | UR-007 |
 | SR-009 | Il build produce un singolo HTML con bundle Base64 differito; scena, registrazione e opzioni persistono in localStorage ed esportabili in JSON. | UR-008 |
 | SR-011 | Tutti i testi (etichette, tooltip, aiuto, messaggi, nomi delle note Do/C) vengono da un dizionario it/en; lingua iniziale dalla preferenza salvata o dal browser (italiano → it, altrimenti en); pulsante IT/EN, menu nelle opzioni e tasto L. | UR-009 |
+| SR-012 | Menu sul palmo: si apre se la mano del menu (sinistra di default, configurabile) è aperta con il palmo verso la camera per ≥250 ms, si chiude dopo 350 ms senza palmo; 7 voci a ventaglio (5 strumenti, Rec, Play) tenute nello schermo; scelta con l'indice dell'altra mano fermo 550 ms o con un pinch; pausa di 700 ms dopo ogni scelta; mentre è aperto le mani non suonano né modificano. | UR-010 |
+| SR-013 | Un pinch nel vuoto resta «in attesa» (anello pulsante con suggerimento) e diventa corda solo quando l'altra mano fa pinch; al rilascio la corda resta tra i due pinch. Il pinch su una corda la afferra/sposta/riaccorda. Opzione «Corda anche con una mano» per il vecchio comportamento. | UR-011 |
 | SR-010 | Layout responsive (dock su due righe sotto 640 px), safe-area iOS, nessuno scroll orizzontale. | UR-008 |
 
 ## 3. Requisiti di sottosistema (SSR) e matrice di tracciabilità
@@ -58,9 +62,14 @@ Autore: Emanuele Ruffaldi · Versione: 0.2.0
 | SSR-I18N-1 | Scelta lingua iniziale | SR-011 | `SSR-I18N-1 lingua iniziale: preferenza salvata, poi browser` |
 | SSR-I18N-2 | Dizionari completi e speculari, variabili {n} | SR-011 | `SSR-I18N-2 traduzioni complete e sostituzione variabili` |
 | SSR-I18N-3 | Ogni chiave data-i18n dell'HTML esiste | SR-011 | `SSR-I18N-3 ogni chiave usata nell'HTML esiste nel dizionario` |
+| SSR-GES-3 | Palmo verso la camera dal prodotto vettoriale delle nocche, con margine | SR-012 | `SSR-GES-3/4 palmo verso la camera e mano reale` |
+| SSR-GES-4 | Mano reale da etichetta MediaPipe (invertita con camera frontale) | SR-012 | idem |
+| SSR-MENU-1 | Ventaglio dentro lo schermo | SR-012 | `SSR-MENU-1 ventaglio sopra il palmo, dentro lo schermo` |
+| SSR-MENU-2 | Isteresi apertura/chiusura, permanenza, pinch, pausa | SR-012 | `SSR-MENU-2 apertura ritardata, scelta per permanenza o pinch, chiusura con tolleranza` |
+| SSR-INT-5 | Pinch in attesa e corda a due pinch | SR-013 | `SSR-INT-5 pinch singolo in attesa non crea corde, il secondo pinch sì` |
 | SSR-PKG-1 | Codifica/decodifica Base64 UTF-8 del payload | SR-009 | `SSR-PKG-1 codifica/decodifica base64 UTF-8` |
 
-SR-005, SR-006, SR-007 (parte DOM/camera) sono verificati end-to-end da `scripts/e2e/ar.cjs`: Chromium con camera finta, MediaPipe sostituito da `fake_mediapipe.mjs` che genera landmark scriptati (pinch che disegna una corda, indice che la attraversa, viso). Atteso: 1 corda creata, ≥1 pizzico registrato, nessun errore console. SR-010 verificato con screenshot Playwright a 1280×800 e iPhone 13 (overflow orizzontale = 0). Il tracking reale con i modelli MediaPipe va provato a mano su HTTPS.
+SR-005, SR-006, SR-012, SR-013 sono verificati end-to-end da `scripts/e2e/menu.cjs`: Chromium con camera finta e MediaPipe sostituito da `fake_mediapipe_live.mjs`, pilotato dal test con mani simulate. Controlli: il palmo sinistro apre il menu, l'indice fermo su «Disegna» lo seleziona, il dorso della mano non apre il menu, un pinch solo non crea corde, due pinch sì, il menu riporta a «Suona», l'indice pizzica la corda, nessun errore console. SR-010 verificato con screenshot Playwright a 1280×800 e iPhone 13 (overflow orizzontale = 0). Il tracking reale con i modelli MediaPipe va provato a mano su HTTPS.
 
 ## 4. Rischi e mitigazioni
 
@@ -76,4 +85,6 @@ SR-005, SR-006, SR-007 (parte DOM/camera) sono verificati end-to-end da `scripts
 | Salti di tracking che generano pizzichi spuri. | SR-003 | Spostamenti >400 px in un frame ignorati; cooldown per corda. |
 | localStorage assente (navigazione privata, iframe). | SR-009 | Tutti gli accessi in try/catch; export/import JSON come alternativa. |
 | Testo non tradotto o incompleto dopo modifiche future. | SR-011 | Test che confronta i dizionari it/en e verifica le chiavi usate nell'HTML. |
+| Mano sinistra/destra invertite dal modello (dipende dalla camera). | SR-012 | Inversione delle etichette per la camera frontale documentata e testata; opzione «Mano del menu» per correggere a mano. |
+| Menu aperto per errore mentre si suona a mano aperta. | SR-012 | Serve palmo verso la camera, mano del menu specifica e 250 ms di stabilità; disattivabile. |
 | Parsing del payload Base64 blocca il primo render. | SR-009 | Payload in `<script type="text/plain">`, decodifica dopo DOMContentLoaded, caricamento come modulo da Blob URL. |

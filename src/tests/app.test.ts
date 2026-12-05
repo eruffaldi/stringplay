@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { segIntersect, pointSegDist, pointInPolygon, mapCover } from '../core/geometry';
 import { StringStore, freqForLength, quantize, freqToMidi, noteName, Tuning } from '../core/strings';
 import { karplusStrong, mulberry32 } from '../core/synth';
-import { HandGesture, extendedFingers, mouthOpen, headRoll, LM } from '../core/gestures';
+import { HandGesture, extendedFingers, mouthOpen, headRoll, palmFacing, isUserLeft, LM } from '../core/gestures';
+import { PalmMenu, layoutFan } from '../core/palmmenu';
 import { Recorder, Player, eventsInWindow, NoteEvent } from '../core/recorder';
 import { Interaction } from '../core/interaction';
 import { encodePayload, decodePayload } from '../core/payload';
@@ -268,5 +269,64 @@ describe('Interfaccia bilingue', () => {
     const keys = [...html.matchAll(/data-i18n(?:-html|-title|-aria|-list)?="([^"]+)"/g)].map(m => m[1]);
     expect(keys.length).toBeGreaterThan(40);
     for (const k of keys) expect(t(k as never, {}, 'en'), k).not.toBe('');
+  });
+});
+
+describe('Menu sul palmo e corda a due mani', () => {
+  it('SSR-GES-3/4 palmo verso la camera e mano reale', () => {
+    const lm = hand({});
+    expect(palmFacing(lm, true)).toBe(true);   // sinistra, palmo avanti
+    expect(palmFacing(lm, false)).toBe(false); // stessa forma = dorso della destra
+    const mirrored = lm.map(p => ({ x: 1 - p.x, y: p.y }));
+    expect(palmFacing(mirrored, false)).toBe(true);
+    // mano di taglio: nocche allineate col polso → nessuna decisione
+    const edge = lm.map(p => ({ x: 0.5 + (p.x - 0.5) * 0.05, y: p.y }));
+    expect(palmFacing(edge, true)).toBe(false);
+    expect(isUserLeft('Right', true)).toBe(true);
+    expect(isUserLeft('Right', false)).toBe(false);
+  });
+  it('SSR-MENU-1 ventaglio sopra il palmo, dentro lo schermo', () => {
+    const pos = layoutFan({ x: 20, y: 60 }, 7, 140, { w: 400, h: 800 }, 30);
+    expect(pos.length).toBe(7);
+    for (const p of pos) { expect(p.x).toBeGreaterThanOrEqual(34); expect(p.y).toBeGreaterThanOrEqual(34); }
+    const free = layoutFan({ x: 500, y: 500 }, 7, 140, { w: 1000, h: 1000 }, 30);
+    for (const p of free) expect(p.y).toBeLessThan(500);
+  });
+  it('SSR-MENU-2 apertura ritardata, scelta per permanenza o pinch, chiusura con tolleranza', () => {
+    const m = new PalmMenu(7, 30);
+    const view = { w: 1000, h: 800 };
+    const palm = { x: 300, y: 500 };
+    expect(m.update({ palm, handPx: 80, pointer: null, pinchStarted: false }, view, 0)).toBeNull();
+    expect(m.open).toBe(false);
+    m.update({ palm, handPx: 80, pointer: null, pinchStarted: false }, view, 300);
+    expect(m.open).toBe(true);
+    const target = m.slots[2];
+    expect(m.update({ palm, handPx: 80, pointer: target, pinchStarted: false }, view, 600)).toBeNull();
+    expect(m.update({ palm, handPx: 80, pointer: target, pinchStarted: false }, view, 1200)).toBe(2);
+    // subito dopo: pausa anti-ripetizione
+    expect(m.update({ palm, handPx: 80, pointer: m.slots[4], pinchStarted: true }, view, 1300)).toBeNull();
+    expect(m.update({ palm, handPx: 80, pointer: m.slots[4], pinchStarted: true }, view, 2000)).toBe(4);
+    // il palmo sparisce per poco: resta aperto; per più di 350 ms: si chiude
+    m.update({ palm: null, handPx: 80, pointer: null, pinchStarted: false }, view, 2100);
+    expect(m.open).toBe(true);
+    m.update({ palm: null, handPx: 80, pointer: null, pinchStarted: false }, view, 2500);
+    expect(m.open).toBe(false);
+  });
+  it('SSR-INT-5 pinch singolo in attesa non crea corde, il secondo pinch sì', () => {
+    const store = new StringStore(T);
+    const it2 = new Interaction(store, { pluck: () => {}, changed: () => {} });
+    it2.begin('L', { x: 0, y: 0 }, 0, 'draw', true);
+    it2.update('L', { x: 200, y: 0 });
+    expect(it2.previews().length).toBe(0);
+    expect(it2.pending().length).toBe(1);
+    it2.end('L');
+    expect(store.strings.length).toBe(0);
+    it2.begin('L', { x: 0, y: 0 }, 0, 'draw', true);
+    expect(it2.hasPending('R')).toBe(true);
+    it2.begin('R', { x: 300, y: 0 }, 10, 'draw', true);
+    it2.update('L', { x: 10, y: 50 }); it2.update('R', { x: 310, y: 50 });
+    it2.end('R');
+    expect(store.strings.length).toBe(1);
+    expect(store.strings[0].a).toEqual({ x: 10, y: 50 });
   });
 });
