@@ -442,3 +442,19 @@ describe('v0.5: menu sul lato opposto', () => {
     expect(m.slots).toEqual(before);
   });
 });
+
+describe('v0.5.1: robustezza', () => {
+  it('SSR-REC-3 dopo una pausa lunga il loop non recupera le note perse', () => {
+    const r = new Recorder();
+    r.load({ events: Array.from({ length: 50 }, (_, i) => ({ t: i * 20, stringId: 1, freq: 220, vel: 1, pan: 0, pos: 0.5 })), length: 1000 });
+    const p = new Player(); p.loop = true; p.start(0);
+    expect(p.tick(r, 16).due.length).toBeGreaterThan(0);
+    const gap = p.tick(r, 16 + 10 * 60 * 1000); // 10 minuti dopo
+    expect(gap.due.length).toBeLessThanOrEqual(2);
+    // il ritmo riprende normalmente
+    let n = 0;
+    for (let t = 16 + 10 * 60 * 1000 + 16; t < 16 + 10 * 60 * 1000 + 1016; t += 16) n += p.tick(r, t).due.length;
+    expect(n).toBeGreaterThanOrEqual(48);
+    expect(n).toBeLessThanOrEqual(52);
+  });
+});

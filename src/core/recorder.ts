@@ -61,9 +61,10 @@ export function eventsInWindow(events: NoteEvent[], length: number, from: number
 }
 
 export class Player {
+  static MAX_GAP_MS = 250;
   playing = false;
   loop = true;
-  private startMs = 0;
+  startMs = 0;
   private last = -1;
 
   start(nowMs: number): void { this.playing = true; this.startMs = nowMs; this.last = -1; }
@@ -72,7 +73,13 @@ export class Player {
   /** da chiamare a ogni frame; restituisce gli eventi da suonare e la posizione corrente */
   tick(rec: Recorder, nowMs: number): { due: NoteEvent[]; pos: number; ended: boolean } {
     if (!this.playing) return { due: [], pos: 0, ended: false };
-    const t = nowMs - this.startMs;
+    let t = nowMs - this.startMs;
+    // SSR-REC-3: dopo una pausa lunga (scheda in background, telefono bloccato) non recupera le note perse:
+    // riprende da dove era rimasto invece di suonarle tutte insieme
+    if (this.last >= 0 && t - this.last > Player.MAX_GAP_MS) {
+      this.startMs += t - this.last - 16;
+      t = this.last + 16;
+    }
     const due = eventsInWindow(rec.events, rec.length, this.last, t, this.loop);
     this.last = t;
     const ended = !this.loop && t > rec.length;

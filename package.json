@@ -1,6 +1,6 @@
 {
   "name": "stringplay",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,8 @@
     "package": "tsx scripts/bundle.ts",
     "dev": "tsx scripts/bundle.ts --watch",
     "pages": "tsc --noEmit && vitest run && tsx scripts/bundle.ts --pages",
-    "e2e": "node scripts/e2e/menu.cjs"
+    "e2e": "node scripts/e2e/menu.cjs",
+    "stress": "node scripts/e2e/stress.cjs"
   },
   "devDependencies": {
     "esbuild": "0.23.1",

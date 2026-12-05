@@ -61,7 +61,10 @@ let W = 0, Hh = 0, DPR = 1;
 
 const hueFor = (f: number) => ((freqToMidi(f) % 12) / 12) * 300 + 20;
 
+const MAX_PLUCKS_PER_FRAME = 24;
 function pluck(c: Corda, pos: number, vel: number, record = true): void {
+  if (++plucksThisFrame > MAX_PLUCKS_PER_FRAME) return; // SR-020: niente valanghe di note in un fotogramma
+  if (sparks.length > 64) sparks.splice(0, sparks.length - 64);
   audio.pluck(c.freq, vel, panFor(mid(c.a, c.b).x), pos);
   vibs.set(c.id, { amp: 6 + 16 * vel, t0: performance.now(), pos, freq: c.freq });
   sparks.push({ p: lerp(c.a, c.b, pos), t0: performance.now(), hue: hueFor(c.freq) });
@@ -637,7 +640,21 @@ function updateTime(t: number): void {
 }
 
 // ---------------- loop principale ----------------
+let frameErrors = 0;
+let lastResumeTry = 0;
+let plucksThisFrame = 0;
+/** SR-020: il ciclo si riprogramma per primo e un errore in un fotogramma non lo ferma mai */
 function frame(): void {
+  requestAnimationFrame(frame);
+  plucksThisFrame = 0;
+  try { frameBody(); } catch (err) {
+    frameErrors++;
+    console.error(err);
+    if (frameErrors === 1) toast(tr('frameError'), true, 5000);
+  }
+}
+
+function frameBody(): void {
   const t = performance.now();
   if (tracker.active) {
     try {
@@ -656,21 +673,19 @@ function frame(): void {
   drawSparks(t);
   if (tracker.active) { drawFace(); drawHands(t); drawPending(t); drawMenu(t); }
   updateTime(t);
-  requestAnimationFrame(frame);
 
-// aggancio per i test end-to-end (solo con ?debug nell'URL)
-if (/[?&]debug\b/.test(location.search)) {
-  (window as unknown as Record<string, unknown>).__sp = {
-    menu, inter, store, MENU_ITEMS, hands, recorder,
-    toNorm(p: Vec) {
-      const { w, h } = tracker.videoSize;
-      const sc = Math.max(W / w, Hh / h), dw = w * sc, dh = h * sc;
-      const nx = (p.x - (W - dw) / 2) / dw, ny = (p.y - (Hh - dh) / 2) / dh;
-      return { x: opts.mirror && opts.camera === 'user' ? 1 - nx : nx, y: ny };
-    },
-  };
+  // watchdog: camera ferma da 2 s con la pagina visibile → prova a riprenderla
+  if (tracker.active && document.visibilityState === 'visible' && t - lastResumeTry > 1000 && (t - tracker.lastFrameAt > 2000 || tracker.stalled)) {
+    lastResumeTry = t;
+    void tracker.resume();
+  }
 }
-}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (tracker.active) void tracker.resume();
+  if (audio.ctx && audio.ctx.state !== 'running') void audio.ctx.resume().catch(() => {});
+});
 
 // ---------------- riordino e pulizia (SR-015, SR-016) ----------------
 let arrangeAnim: { from: Map<number, { a: Vec; b: Vec }>; to: Map<number, { a: Vec; b: Vec }>; t0: number } | null = null;
@@ -899,7 +914,7 @@ requestAnimationFrame(frame);
 // aggancio per i test end-to-end (solo con ?debug nell'URL)
 if (/[?&]debug\b/.test(location.search)) {
   (window as unknown as Record<string, unknown>).__sp = {
-    menu, inter, store, MENU_ITEMS, hands, recorder,
+    menu, inter, store, MENU_ITEMS, hands, recorder, player, audio,
     toNorm(p: Vec) {
       const { w, h } = tracker.videoSize;
       const sc = Math.max(W / w, Hh / h), dw = w * sc, dh = h * sc;

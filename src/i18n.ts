@@ -59,6 +59,7 @@ const it = {
   arrange: 'Riordina', clearAll: 'Pulisci', sure: 'Sicuro?', tip_arrange: 'Riordina le corde dalla più grave alla più acuta (A)', tip_clear: 'Cancella tutte le corde (tocca due volte)',
   arranged: 'Corde riordinate', clearedN: 'Rimosse {n} corde', cancelled: 'Corda annullata', commitHint: 'Apri anche l\'altra mano per annullare',
   snap: 'Forza note standard', snapNote: 'Le corde suonano solo note esatte (almeno cromatiche) e la lunghezza si aggancia alla nota.', sc_chitarra: 'Chitarra (Mi La Re Sol Si Mi)',
+  frameError: 'Si è verificato un errore, l\'app continua. Se si ripete, ricarica la pagina.',
   canvasLabel: 'Area delle corde', toolsLabel: 'Strumenti',
 };
 
@@ -122,6 +123,7 @@ const en: Dict = {
   arrange: 'Arrange', clearAll: 'Clear', sure: 'Sure?', tip_arrange: 'Arrange strings from lowest to highest (A)', tip_clear: 'Delete all strings (tap twice)',
   arranged: 'Strings arranged', clearedN: 'Removed {n} strings', cancelled: 'String cancelled', commitHint: 'Open the other hand too to cancel',
   snap: 'Snap to standard notes', snapNote: 'Strings play exact notes only (at least chromatic) and their length snaps to the note.', sc_chitarra: 'Guitar (E A D G B E)',
+  frameError: 'Something went wrong, the app keeps running. If it repeats, reload the page.',
   canvasLabel: 'String area', toolsLabel: 'Tools',
 };
 

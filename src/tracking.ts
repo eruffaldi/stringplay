@@ -19,6 +19,9 @@ export class Tracker {
   private hand: Landmarker | null = null;
   private face: Landmarker | null = null;
   private lastVideoTime = -1;
+  lastFrameAt = 0;
+  private facing: 'user' | 'environment' = 'user';
+  private resuming = false;
   private frameNo = 0;
   private lastFace: LM[] | null = null;
   delegate = '';
@@ -30,6 +33,8 @@ export class Tracker {
 
   /** SR-TRK-1: richiede HTTPS (contesto sicuro) e permesso camera; errori leggibili */
   async start(facing: 'user' | 'environment', onStatus: (s: string) => void): Promise<void> {
+    this.facing = facing;
+    this.lastFrameAt = performance.now();
     if (!window.isSecureContext) throw new Error(t('errHttps'));
     if (!navigator.mediaDevices?.getUserMedia) throw new Error(t('errNoMedia'));
     onStatus(t('stCamera'));
@@ -72,6 +77,34 @@ export class Tracker {
     try { this.face = await this.mk(FACE_MODEL); } catch { this.face = null; } finally { this.faceLoading = false; }
   }
 
+  /**
+   * SR-TRK-4: dopo il background (telefono bloccato, scheda nascosta) il video può restare in pausa o la camera
+   * può essere stata chiusa dal sistema: riavvia la riproduzione o riapre la camera, senza ricaricare i modelli.
+   */
+  async resume(): Promise<boolean> {
+    if (!this.stream || this.resuming) return false;
+    this.resuming = true;
+    try {
+      const ended = this.stream.getVideoTracks().some(t => t.readyState === 'ended' || !t.enabled);
+      if (ended) {
+        this.stream.getTracks().forEach(t => t.stop());
+        this.stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: this.facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false,
+        });
+        this.video.srcObject = this.stream;
+      }
+      if (this.video.paused) await this.video.play();
+      this.lastFrameAt = performance.now();
+      return true;
+    } catch { return false; } finally { this.resuming = false; }
+  }
+
+  /** camera chiusa dal sistema o video fermo */
+  get stalled(): boolean {
+    if (!this.stream) return false;
+    return this.video.paused || this.stream.getVideoTracks().some(t => t.readyState === 'ended');
+  }
+
   stop(): void {
     this.stream?.getTracks().forEach(t => t.stop());
     this.stream = null;
@@ -84,6 +117,7 @@ export class Tracker {
     if (!this.hand || !this.stream || this.video.readyState < 2) return null;
     if (this.video.currentTime === this.lastVideoTime) return null;
     this.lastVideoTime = this.video.currentTime;
+    this.lastFrameAt = nowMs;
     this.frameNo++;
     const hr = this.hand.detectForVideo(this.video, nowMs);
     const hands: TrackedHand[] = (hr.landmarks ?? []).map((lm: LM[], i: number) => ({

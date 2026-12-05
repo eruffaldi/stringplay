@@ -1,6 +1,6 @@
 # Corde Aeree — Specifica requisiti, tracciabilità e rischi
 
-Autore: Emanuele Ruffaldi · Versione: 0.5.0
+Autore: Emanuele Ruffaldi · Versione: 0.5.1
 
 ## 1. Requisiti utente (UR)
 
@@ -45,6 +45,7 @@ Autore: Emanuele Ruffaldi · Versione: 0.5.0
 | SR-017 | Pulisci: rimuove tutte le corde (la registrazione resta). Touch: due tocchi entro 2,5 s («Sicuro?»). AR: voce del menu che richiede 1,4 s di permanenza; il pinch non basta. | UR-015 |
 | SR-018 | «Forza note standard»: scala almeno cromatica e lunghezza agganciata alla nota esatta (capo fisso, l'altro scorre lungo la direzione), anche quando si allunga una corda; all'attivazione aggancia le corde esistenti. Nuova scala «Chitarra» (Mi La Re Sol Si, tonica ignorata). | UR-016 |
 | SR-019 | Viso disattivato di default (anche per opzioni salvate prima della v0.5): il modello Face Landmarker si scarica solo alla prima attivazione. | UR-006 |
+| SR-020 | Robustezza: il ciclo di disegno si riprogramma per primo e un errore in un fotogramma non lo ferma (messaggio una sola volta); massimo 24 pizzichi per fotogramma; massimo 40 voci audio (la più vecchia sfuma); cache dei campioni limitata a ~24 MB con LRU; il playback dopo una pausa >250 ms riprende senza recuperare le note perse; dopo il background (telefono bloccato, scheda nascosta) video e camera vengono ripresi o riaperti automaticamente. | UR-008 |
 | SR-010 | Layout responsive (dock su due righe sotto 640 px), safe-area iOS, nessuno scroll orizzontale. | UR-008 |
 
 ## 3. Requisiti di sottosistema (SSR) e matrice di tracciabilità
@@ -83,6 +84,7 @@ Autore: Emanuele Ruffaldi · Versione: 0.5.0
 | SSR-STR-6 | Layout di riordino | SR-015 | `SSR-STR-6 riordino: dal grave all'acuto, lunghezze invariate, dentro lo schermo` |
 | SSR-MENU-3 | Due archi, voce lenta per Pulisci | SR-017 | `SSR-MENU-3 due archi e voce lenta per l'azione distruttiva` |
 | SSR-MENU-4 | Colonne sul lato opposto, dentro lo schermo, lato fisso | SR-012 | `SSR-MENU-4 …` (2 test) |
+| SSR-REC-3 | Nessun recupero di note dopo una pausa lunga | SR-020 | `SSR-REC-3 dopo una pausa lunga il loop non recupera le note perse` |
 | SSR-PKG-1 | Codifica/decodifica Base64 UTF-8 del payload | SR-009 | `SSR-PKG-1 codifica/decodifica base64 UTF-8` |
 
 SR-005, SR-006, SR-012, SR-013 sono verificati end-to-end da `scripts/e2e/menu.cjs`: Chromium con camera finta e MediaPipe sostituito da `fake_mediapipe_live.mjs`, pilotato dal test con mani simulate. Controlli (19): palmo sinistro apre il menu sul lato destro dello schermo, palmo destro e dorso no; viso spento di default; scelta di «Disegna»; corda a due pinch fissata solo dopo il conto alla rovescia; doppia apertura annulla; pinch singolo non crea; in «Suona» pinch e pugno non aprono operazioni e l'indice pizzica; Riordina ordina dal grave all'acuto; Pulisci ignora una permanenza breve e scatta con quella lunga; nessun errore console. Il doppio tocco di «Pulisci» in touch è verificato con Playwright mobile. SR-010 verificato con screenshot Playwright a 1280×800 e iPhone 13 (overflow orizzontale = 0). Il tracking reale con i modelli MediaPipe va provato a mano su HTTPS.
@@ -105,4 +107,7 @@ SR-005, SR-006, SR-012, SR-013 sono verificati end-to-end da `scripts/e2e/menu.c
 | Menu aperto per errore mentre si suona a mano aperta. | SR-012 | Serve palmo verso la camera, mano del menu specifica e 250 ms di stabilità; disattivabile. |
 | Pulizia accidentale di tutte le corde. | SR-017 | Conferma a due tocchi in touch, permanenza lunga e niente pinch in AR. |
 | Corda creata per sbaglio aprendo le mani. | SR-016 | Conto alla rovescia con anello visibile e annullamento con la seconda mano. |
+| Blocco dell'app al ritorno dal background con il loop attivo: tutte le note perse suonate insieme (riprodotto: 882 ms di blocco dopo 10 min, con pause più lunghe blocco totale). | SR-020 | Recupero disattivato oltre 250 ms, limite di voci e di pizzichi per fotogramma. Verificato da `scripts/e2e/stress.cjs`: 60 fps subito dopo un salto di 10 minuti. |
+| Schermo congelato dopo un errore in un fotogramma. | SR-020 | Ciclo riprogrammato prima del lavoro, eccezioni catturate. |
+| Camera ferma dopo il blocco del telefono. | SR-020 | Watchdog: riprende il video in pausa e riapre la traccia chiusa (verificato con Playwright). |
 | Parsing del payload Base64 blocca il primo render. | SR-009 | Payload in `<script type="text/plain">`, decodifica dopo DOMContentLoaded, caricamento come modulo da Blob URL. |

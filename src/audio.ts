@@ -47,19 +47,31 @@ export class AudioEngine {
     return b;
   }
 
+  private cacheSamples = 0;
+  /** SR-AUD-2: cache dei buffer limitata in memoria (~24 MB di campioni), chiavi quantizzate */
+  static MAX_CACHE_SAMPLES = 6_000_000;
+  static MAX_VOICES = 40;
+  private voices: { src: AudioBufferSourceNode; g: GainNode; t: number }[] = [];
+
   private buffer(freq: number, vel: number, pos: number): AudioBuffer {
     const ctx = this.ctx!;
-    const key = `${freq.toFixed(1)}|${Math.round(vel * 4)}|${Math.round(pos * 6)}|${this.sustain.toFixed(1)}`;
+    const vq = Math.round(vel * 3), pq = Math.round(pos * 4);
+    const key = `${freq.toFixed(1)}|${vq}|${pq}|${this.sustain.toFixed(1)}`;
     let b = this.cache.get(key);
-    if (!b) {
-      const data = karplusStrong(freq, ctx.sampleRate, { pluckPos: Math.round(pos * 6) / 6, brightness: Math.round(vel * 4) / 4, sustain: this.sustain });
-      b = ctx.createBuffer(1, data.length, ctx.sampleRate);
-      b.getChannelData(0).set(data);
-      if (this.cache.size > 96) this.cache.delete(this.cache.keys().next().value as string);
-      this.cache.set(key, b);
+    if (b) { this.cache.delete(key); this.cache.set(key, b); return b; } // LRU
+    const data = karplusStrong(freq, ctx.sampleRate, { pluckPos: pq / 4, brightness: vq / 3, sustain: this.sustain });
+    b = ctx.createBuffer(1, data.length, ctx.sampleRate);
+    b.getChannelData(0).set(data);
+    this.cache.set(key, b); this.cacheSamples += data.length;
+    while (this.cacheSamples > AudioEngine.MAX_CACHE_SAMPLES && this.cache.size > 1) {
+      const k = this.cache.keys().next().value as string;
+      this.cacheSamples -= this.cache.get(k)!.length;
+      this.cache.delete(k);
     }
     return b;
   }
+
+  get activeVoices(): number { return this.voices.length; }
 
   pluck(freq: number, vel: number, pan: number, pos: number): void {
     if (!this.ctx || this.ctx.state !== 'running') return;
@@ -70,8 +82,19 @@ export class AudioEngine {
     const g = ctx.createGain(); g.gain.value = 0.25 + 0.75 * vel;
     const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan));
     src.connect(g).connect(p).connect(this.expr);
+    // SR-AUD-3: limite di voci: la più vecchia sfuma in 30 ms e lascia il posto
+    if (this.voices.length >= AudioEngine.MAX_VOICES) {
+      const old = this.voices.shift()!;
+      try { old.g.gain.setTargetAtTime(0, ctx.currentTime, 0.01); old.src.stop(ctx.currentTime + 0.05); } catch { /* già fermata */ }
+    }
+    const voice = { src, g, t: ctx.currentTime };
+    this.voices.push(voice);
     src.start();
-    src.onended = () => { try { this.vibDepth.disconnect(src.detune); } catch { /* già scollegato */ } g.disconnect(); p.disconnect(); };
+    src.onended = () => {
+      const i = this.voices.indexOf(voice); if (i >= 0) this.voices.splice(i, 1);
+      try { this.vibDepth.disconnect(src.detune); } catch { /* già scollegato */ }
+      g.disconnect(); p.disconnect();
+    };
   }
 
   setVolume(v: number): void { this.volume = v; if (this.ctx) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.03); }
@@ -81,7 +104,7 @@ export class AudioEngine {
     this.wet.gain.setTargetAtTime(r * 0.9, this.ctx.currentTime, 0.05);
     this.dry.gain.setTargetAtTime(1 - r * 0.45, this.ctx.currentTime, 0.05);
   }
-  setSustain(s: number): void { this.sustain = s; this.cache.clear(); }
+  setSustain(s: number): void { this.sustain = s; this.cache.clear(); this.cacheSamples = 0; }
 
   /** SR-FACE: espressione dal viso → guadagno e profondità vibrato (cent) */
   setExpression(gain: number, vibratoCents: number): void {
