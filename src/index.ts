@@ -1,9 +1,9 @@
 // Corde Aeree — Emanuele Ruffaldi
 // Applicazione principale: rendering, input touch/mouse, tracking AR, registrazione.
 import { Vec, mapCover, dist, lerp, mid } from './core/geometry';
-import { StringStore, Tuning, noteName, freqToMidi, NOTE_NAMES, freqForLength, Corda, SCALES } from './core/strings';
+import { StringStore, Tuning, noteName, freqToMidi, NOTE_NAMES, freqForLength, Corda, SCALES, arrangeLayout } from './core/strings';
 import { Interaction, Tool } from './core/interaction';
-import { HandGesture, HandFrame, Smoother, H, HAND_CONNECTIONS, FACE_OVAL, LIPS_OUTER, mouthOpen, headRoll, palmFacing, isUserLeft, LM, Pose } from './core/gestures';
+import { HandGesture, HandFrame, Smoother, H, HAND_CONNECTIONS, FACE_OVAL, LIPS_OUTER, mouthOpen, headRoll, palmFacing, isUserLeft, imageChiralityLeft, LM, Pose } from './core/gestures';
 import { PalmMenu } from './core/palmmenu';
 import { Recorder, Player, NoteEvent } from './core/recorder';
 import { AudioEngine } from './audio';
@@ -21,12 +21,12 @@ interface Options {
   scale: string; root: number; pitch: number; sustain: number; reverb: number; volume: number; notes: boolean;
   camera: 'user' | 'environment'; mirror: boolean; sens: number; hands: boolean; strum: boolean; palm: boolean; fist: boolean;
   face: boolean; faceMarks: boolean; lang?: Lang;
-  palmMenu: boolean; menuHand: 'left' | 'right'; oneHandDraw: boolean;
+  palmMenu: boolean; menuHand: 'left' | 'right'; oneHandDraw: boolean; snap: boolean;
 }
 const DEFAULTS: Options = {
   scale: 'pentatonica', root: 0, pitch: 0, sustain: 2.2, reverb: 0.25, volume: 0.8, notes: true,
   camera: 'user', mirror: true, sens: 0.5, hands: true, strum: true, palm: true, fist: true, face: true, faceMarks: true,
-  palmMenu: true, menuHand: 'left', oneHandDraw: false,
+  palmMenu: true, menuHand: 'left', oneHandDraw: false, snap: false,
 };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -38,7 +38,7 @@ function safeLoad(): { opts?: Partial<Options>; scene?: unknown; rec?: unknown }
 const saved = safeLoad();
 const opts: Options = { ...DEFAULTS, ...(saved.opts ?? {}) };
 
-const tuning = (): Tuning => ({ refLength: 320, baseFreq: 196 * Math.pow(2, opts.pitch / 12), scale: opts.scale, root: opts.root });
+const tuning = (): Tuning => ({ refLength: 320, baseFreq: 196 * Math.pow(2, opts.pitch / 12), scale: opts.scale, root: opts.root, snap: opts.snap });
 
 const store = new StringStore(tuning());
 const audio = new AudioEngine();
@@ -69,7 +69,7 @@ const panFor = (x: number) => (W ? (x / W) * 2 - 1 : 0) * 0.7;
 
 const inter = new Interaction(store, {
   pluck: (c, pos, vel) => pluck(c, pos, vel),
-  changed: () => { scheduleSave(); updateEmpty(); },
+  changed: r => { if (r === 'cancel') { toast(tr('cancelled')); navigator.vibrate?.([10, 40, 10]); } scheduleSave(); updateEmpty(); },
 });
 
 if (saved.scene) { try { store.load(saved.scene as never); } catch { /* scena corrotta: si riparte vuoti */ } }
@@ -183,9 +183,12 @@ let faceScreen: Vec[] | null = null;
 let faceMouth = 0, faceRoll = 0, exprGain = 1, exprVib = 0;
 
 // menu sul palmo (SR-012): strumenti + registra + play
-type MenuAction = Tool | 'rec' | 'playback';
-const MENU_ITEMS: MenuAction[] = ['play', 'draw', 'move', 'erase', 'group', 'rec', 'playback'];
-const menu = new PalmMenu(MENU_ITEMS.length, 30);
+type MenuAction = Tool | 'rec' | 'playback' | 'arrange' | 'clear';
+// arco interno: strumenti; arco esterno: comandi
+const MENU_ITEMS: MenuAction[] = ['play', 'draw', 'move', 'erase', 'group', 'arrange', 'rec', 'playback', 'clear'];
+const menu = new PalmMenu(MENU_ITEMS.length, 30, 250, 350, 550, [5, 4]);
+menu.slow.add(MENU_ITEMS.indexOf('clear'));
+const COMMIT_MS = 700;
 let menuHandId: string | null = null;
 
 function screenOf(l: LM): Vec {
@@ -196,6 +199,8 @@ function screenOf(l: LM): Vec {
 function runMenuAction(a: MenuAction): void {
   if (a === 'rec') toggleRec();
   else if (a === 'playback') togglePlay();
+  else if (a === 'arrange') arrangeAll();
+  else if (a === 'clear') clearAll();
   else { setTool(a); toast(tr(('tool_' + a) as 'tool_play'), false, 900); }
   navigator.vibrate?.(15);
 }
@@ -223,8 +228,8 @@ function processHands(list: { label: string; lm: LM[] }[], t: number): void {
     hs.screen = lm.map(screenOf);
     hs.f = hs.g.update(lm, t);
     hs.pose = hs.f.pose; hs.pinching = hs.f.pinching;
-    hs.userLeft = isUserLeft(label, opts.camera === 'user');
-    hs.facing = palmFacing(lm, hs.userLeft);
+    hs.userLeft = isUserLeft(label);
+    hs.facing = palmFacing(lm, imageChiralityLeft(label, opts.camera === 'user'));
     hs.px = dist(hs.screen[H.WRIST], hs.screen[H.MIDDLE_MCP]);
     hs.tipP = hs.tip.next(hs.screen[H.INDEX_TIP]);
     hs.pinchP = hs.pinch.next(mid(hs.screen[H.THUMB_TIP], hs.screen[H.INDEX_TIP]));
@@ -235,7 +240,9 @@ function processHands(list: { label: string; lm: LM[] }[], t: number): void {
   // 2) menu: la mano scelta (sinistra di default) a palmo aperto verso la camera
   const live = [...hands.entries()].filter(([id]) => seen.has(id));
   const wantLeft = opts.menuHand === 'left';
-  const mh = opts.palmMenu ? live.find(([, h]) => h.userLeft === wantLeft && h.pose === 'open' && h.facing) : undefined;
+  // durante la costruzione di una corda il menu non si apre (aprire la mano serve a confermare)
+  const building = [...inter.ops.values()].some(o => o.kind === 'pair');
+  const mh = opts.palmMenu && !building ? live.find(([, h]) => h.userLeft === wantLeft && h.pose === 'open' && h.facing) : undefined;
   const ptr = live.find(([id]) => id !== (mh?.[0] ?? menuHandId));
   if (mh) menuHandId = mh[0];
   const wasOpen = menu.open;
@@ -255,40 +262,37 @@ function processHands(list: { label: string; lm: LM[] }[], t: number): void {
     const isMenuHand = id === menuHandId;
     if (menu.open) { inter.pluckTrack(id + 'i', hs.tipP, t, false); [0, 1, 2].forEach(k => inter.pluckTrack(id + 'f' + k, hs.screen[[12, 16, 20][k]], t, false)); continue; }
 
-    // pinch: due mani in pinch = corda tesa tra le due; una mano = strumento attivo
-    if (f.pinchStarted) {
-      const pairing = inter.hasPending(id);
-      if (pairing || inter.tool === 'draw') inter.begin(id, hs.pinchP, t, 'draw', !opts.oneHandDraw || pairing);
-      else {
-        const tool: Tool = inter.tool === 'play' ? 'move' : inter.tool;
-        const op = inter.begin(id, hs.pinchP, t, tool);
-        if (!op) inter.begin(id, hs.pinchP, t, 'draw', true); // pinch nel vuoto: aspetta la seconda mano
-      }
-    } else if (f.pinching) inter.update(id, hs.pinchP);
-    if (f.pinchEnded) inter.end(id);
+    const tool = inter.tool;
+    // SR-014: in «Suona» le mani suonano soltanto (niente pinch, pugno o palmo)
+    if (tool !== 'play') {
+      if (f.pinchStarted) {
+        if (tool === 'draw') inter.begin(id, hs.pinchP, t, 'draw', !opts.oneHandDraw || inter.hasPending(id), COMMIT_MS);
+        else inter.begin(id, hs.pinchP, t, tool);
+      } else if (f.pinching) inter.update(id, hs.pinchP);
+      if (f.pinchEnded) inter.end(id, t);
 
-    // pugno → raccoglie e trascina
-    if (opts.fist && f.pose === 'fist' && f.heldMs > 200 && !hs.fistOp && !f.pinching) {
-      hs.fistOp = !!inter.beginGather(id + 'F', hs.palmP, 110);
-      if (hs.fistOp) navigator.vibrate?.(10);
+      // pugno → raccoglie e trascina (Sposta, Gruppo)
+      if (opts.fist && (tool === 'move' || tool === 'group') && f.pose === 'fist' && f.heldMs > 200 && !hs.fistOp && !f.pinching) {
+        hs.fistOp = !!inter.beginGather(id + 'F', hs.palmP, 110);
+        if (hs.fistOp) navigator.vibrate?.(10);
+      }
     }
     if (hs.fistOp) {
-      if (f.pose === 'fist') inter.update(id + 'F', hs.palmP);
+      if (f.pose === 'fist' && tool !== 'play') inter.update(id + 'F', hs.palmP);
       else { inter.end(id + 'F'); hs.fistOp = false; }
     }
 
     // pizzico: indice teso, oppure tutte le punte a mano aperta
-    const armed = !f.pinching && f.pose !== 'fist' && !hs.fistOp && (inter.tool === 'play' || inter.tool === 'draw' || inter.tool === 'move');
+    const armed = !f.pinching && f.pose !== 'fist' && !hs.fistOp && (tool === 'play' || tool === 'draw' || tool === 'move');
     inter.pluckTrack(id + 'i', hs.tipP, t, armed && (f.pose === 'point' || f.pose === 'open' || f.pose === 'none'));
     const others = [H.MIDDLE_TIP, H.RING_TIP, H.PINKY_TIP];
     hs.tips = others.map(i => hs.screen[i]);
     others.forEach((idx, k) => inter.pluckTrack(id + 'f' + k, hs.screen[idx], t, armed && opts.strum && f.pose === 'open'));
 
-    // palmo aperto fermo su una corda → cancella (non la mano del menu che mostra il palmo)
+    // palmo aperto fermo su una corda → cancella (solo in «Cancella»)
     const speed = dist(hs.palmP, hs.palmLast);
     hs.palmLast = hs.palmP;
-    const menuPose = opts.palmMenu && hs.userLeft === wantLeft && hs.facing;
-    if (opts.palm && !menuPose && !isMenuHand && f.pose === 'open' && speed < 6 && store.within(hs.palmP, 60).length) {
+    if (opts.palm && tool === 'erase' && !isMenuHand && f.pose === 'open' && speed < 6 && store.within(hs.palmP, 60).length) {
       hs.palmStill += 1;
       if (hs.palmStill > 24) { inter.eraseAt(hs.palmP, 60); hs.palmStill = 0; navigator.vibrate?.(20); }
     } else hs.palmStill = Math.max(0, hs.palmStill - 3);
@@ -298,7 +302,7 @@ function processHands(list: { label: string; lm: LM[] }[], t: number): void {
   for (const [id, hs] of hands) {
     if (seen.has(id)) continue;
     if (t - hs.lastSeen > 250) {
-      inter.end(id); inter.end(id + 'F');
+      inter.end(id, t); inter.end(id + 'F');
       inter.forget(id + 'i'); [0, 1, 2].forEach(k => inter.forget(id + 'f' + k));
       hands.delete(id);
     }
@@ -489,6 +493,8 @@ const ICONS: Record<MenuAction, { d: string; fill?: boolean; dash?: boolean }> =
   erase: { d: 'm16 3 5 5-11 11H5l-2-2 13-14ZM9 21h12M10 9l5 5' },
   group: { d: 'M8 4h8a5 5 0 0 1 5 5v6a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V9a5 5 0 0 1 5-5Z', dash: true },
   rec: { d: 'M19 12a7 7 0 1 1-14 0a7 7 0 1 1 14 0Z', fill: true },
+  arrange: { d: 'M5 3v18M10 5v14M15 7v10M20 9v6' },
+  clear: { d: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3' },
   playback: { d: 'M7 4.5v15l13-7.5z', fill: true },
 };
 const STOP_ICON = 'M6 6h12v12H6z';
@@ -498,6 +504,8 @@ const path2d = (d: string) => { let p = iconPaths.get(d); if (!p) { p = new Path
 function menuLabel(a: MenuAction): string {
   if (a === 'rec') return recorder.recording ? tr('stop') : tr('rec');
   if (a === 'playback') return player.playing ? tr('stop') : tr('play');
+  if (a === 'arrange') return tr('arrange');
+  if (a === 'clear') return tr('clearAll');
   return tr(('tool_' + a) as 'tool_play');
 }
 
@@ -526,7 +534,7 @@ function drawMenu(t: number): void {
     // icona 24×24 scalata
     const ic = ICONS[a];
     const d = a === 'playback' && player.playing ? STOP_ICON : ic.d;
-    const col = active && a !== 'rec' ? '#1b1406' : active ? '#fff' : a === 'rec' ? '#ff4d5e' : '#eef0f4';
+    const col = active && a !== 'rec' ? '#1b1406' : active ? '#fff' : a === 'rec' || a === 'clear' ? '#ff4d5e' : '#eef0f4';
     ctx.save();
     ctx.translate(p.x - 13, p.y - 13); ctx.scale(26 / 24, 26 / 24);
     ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -540,6 +548,21 @@ function drawMenu(t: number): void {
     ctx.fillStyle = '#eef0f4'; ctx.fillText(lab, p.x, p.y + r + 17);
   });
   ctx.restore();
+}
+
+function drawCommitting(t: number): void {
+  for (const c of inter.committing(t)) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(c.p.x, c.p.y, 22, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#4fd1a5';
+    ctx.beginPath(); ctx.arc(c.p.x, c.p.y, 22, -Math.PI / 2, -Math.PI / 2 + c.progress * Math.PI * 2); ctx.stroke();
+    ctx.font = '600 12px system-ui, sans-serif'; ctx.textAlign = 'center';
+    const lab = tr('commitHint'), tw = ctx.measureText(lab).width + 12;
+    ctx.fillStyle = 'rgba(12,14,19,.8)'; ctx.fillRect(c.p.x - tw / 2, c.p.y - 58, tw, 20);
+    ctx.fillStyle = '#fff'; ctx.fillText(lab, c.p.x, c.p.y - 44);
+    ctx.restore();
+  }
 }
 
 function drawPending(t: number): void {
@@ -615,7 +638,10 @@ function frame(): void {
   drawBackground(t);
   const grabbed = inter.grabbed();
   for (const s of store.strings) drawString(s, t, grabbed.has(s.id));
+  stepArrange(t);
+  inter.tick(t);
   for (const p of inter.previews()) drawPreview(p.a, p.b);
+  drawCommitting(t);
   drawLassos();
   drawSparks(t);
   if (tracker.active) { drawFace(); drawHands(t); drawPending(t); drawMenu(t); }
@@ -635,6 +661,44 @@ if (/[?&]debug\b/.test(location.search)) {
   };
 }
 }
+
+// ---------------- riordino e pulizia (SR-015, SR-016) ----------------
+let arrangeAnim: { from: Map<number, { a: Vec; b: Vec }>; to: Map<number, { a: Vec; b: Vec }>; t0: number } | null = null;
+function arrangeAll(): void {
+  if (!store.strings.length) return;
+  inter.cancelAll();
+  const to = arrangeLayout(store.strings, { w: W, h: Hh }, { top: Math.min(90, Hh * 0.12), bottom: W < 640 ? 150 : 110, side: 24 });
+  const from = new Map(store.strings.map(c => [c.id, { a: { ...c.a }, b: { ...c.b } }]));
+  arrangeAnim = { from, to, t0: performance.now() };
+  toast(tr('arranged'), false, 1200);
+}
+function stepArrange(t: number): void {
+  if (!arrangeAnim) return;
+  const k = Math.min(1, (t - arrangeAnim.t0) / 450), e = 1 - Math.pow(1 - k, 3);
+  for (const c of store.strings) {
+    const f = arrangeAnim.from.get(c.id), g = arrangeAnim.to.get(c.id);
+    if (!f || !g) continue;
+    c.a = lerp(f.a, g.a, e); c.b = lerp(f.b, g.b, e);
+  }
+  if (k >= 1) { arrangeAnim = null; scheduleSave(); }
+}
+function clearAll(): void {
+  const n = store.strings.length;
+  inter.cancelAll(); arrangeAnim = null;
+  store.clear(); vibs.clear(); scheduleSave(); updateEmpty();
+  toast(tr('clearedN', { n }));
+  navigator.vibrate?.(30);
+}
+// pulsante «Pulisci»: secondo tocco entro 2,5 s per confermare
+let clearArmed = 0;
+$('dockClear').addEventListener('click', () => {
+  const b = $('dockClear');
+  if (clearArmed > 0 && performance.now() - clearArmed < 2500) { clearArmed = 0; b.classList.remove('armed'); b.querySelector('span')!.textContent = tr('clearAll'); clearAll(); return; }
+  if (!store.strings.length) return;
+  clearArmed = performance.now(); b.classList.add('armed'); b.querySelector('span')!.textContent = tr('sure');
+  setTimeout(() => { if (clearArmed && performance.now() - clearArmed >= 2400) { clearArmed = 0; b.classList.remove('armed'); b.querySelector('span')!.textContent = tr('clearAll'); } }, 2600);
+});
+$('dockArrange').addEventListener('click', () => arrangeAll());
 
 // ---------------- strumenti ----------------
 function setTool(tool: Tool): void {
@@ -714,6 +778,7 @@ function bindSelect(id: string, key: keyof Options, numeric: boolean, apply: () 
 }
 const retune = () => store.retune(tuning());
 bindSelect('oScale', 'scale', false, retune);
+bindCheck('oSnap', 'snap', () => { retune(); if (opts.snap) { for (const c of store.strings) store.setEndpoints(c.id, c.a, c.b); scheduleSave(); } });
 bindSelect('oRoot', 'root', true, retune);
 bindRange('oPitch', 'pitch', v => (v > 0 ? '+' : '') + v + ' st', retune);
 bindRange('oSustain', 'sustain', v => v.toFixed(1) + ' s', () => audio.setSustain(opts.sustain));
@@ -802,6 +867,7 @@ window.addEventListener('keydown', e => {
   const tools: Tool[] = ['play', 'draw', 'move', 'erase', 'group'];
   if (e.key >= '1' && e.key <= '5') setTool(tools[Number(e.key) - 1]);
   else if (e.key === 'r' || e.key === 'R') toggleRec();
+  else if (e.key === 'a' || e.key === 'A') arrangeAll();
   else if (e.key === ' ') { e.preventDefault(); togglePlay(); }
   else if (e.key === 't' || e.key === 'T') void toggleTracking();
   else if (e.key === 'l' || e.key === 'L') switchLang(getLang() === 'it' ? 'en' : 'it');

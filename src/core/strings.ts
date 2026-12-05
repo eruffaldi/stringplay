@@ -17,7 +17,12 @@ export const SCALES: Record<string, number[] | null> = {
   minore: [0, 2, 3, 5, 7, 8, 10],
   pentatonica: [0, 2, 4, 7, 9],
   blues: [0, 3, 5, 6, 7, 10],
+  /** corde a vuoto della chitarra in accordatura standard: Mi La Re Sol Si (tonica ignorata) */
+  chitarra: [4, 9, 2, 7, 11],
 };
+
+/** scale con note assolute: la tonica non le trasla */
+export const ABSOLUTE_SCALES = new Set(['chitarra']);
 
 export const NOTE_NAMES = ['Do', 'Do#', 'Re', 'Re#', 'Mi', 'Fa', 'Fa#', 'Sol', 'Sol#', 'La', 'La#', 'Si'];
 
@@ -36,13 +41,17 @@ export interface Tuning {
   scale: string;
   /** nota radice 0..11 (0 = Do) */
   root: number;
+  /** forza note standard: almeno cromatica e lunghezza agganciata alla nota esatta */
+  snap?: boolean;
 }
+
+export const effectiveScale = (t: Tuning): string => (t.snap && t.scale === 'libera' ? 'cromatica' : t.scale);
 
 /** SSR-STR-1: corda più corta → più acuta (f ∝ 1/L), come una corda reale a tensione costante. */
 export function freqForLength(len: number, t: Tuning): number {
   const raw = t.baseFreq * (t.refLength / Math.max(8, len));
   const f = Math.min(1760, Math.max(55, raw));
-  return quantize(f, t.scale, t.root);
+  return quantize(f, effectiveScale(t), ABSOLUTE_SCALES.has(t.scale) ? 0 : t.root);
 }
 
 /** SSR-STR-2: quantizzazione alla scala scelta (nota più vicina). */
@@ -60,6 +69,45 @@ export function quantize(f: number, scale: string, root: number): number {
   return midiToFreq(best);
 }
 
+/**
+ * SSR-STR-5: aggancia la lunghezza alla nota: tiene fermo `anchor` e sposta l'altro capo lungo la stessa direzione
+ * così che la lunghezza disegnata corrisponda esattamente alla nota suonata.
+ */
+export function snapEndpoints(a: Vec, b: Vec, t: Tuning, anchor: 'a' | 'b' = 'a'): { a: Vec; b: Vec } {
+  const len = dist(a, b);
+  if (!t.snap || len < 1) return { a, b };
+  const f = freqForLength(len, t);
+  const ideal = (t.refLength * t.baseFreq) / f;
+  const [p, q] = anchor === 'a' ? [a, b] : [b, a];
+  const k = ideal / len;
+  const moved = { x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k };
+  return anchor === 'a' ? { a: { ...a }, b: moved } : { a: moved, b: { ...b } };
+}
+
+/**
+ * SSR-STR-6: riordino. Corde ordinate dalla più grave alla più acuta, parallele ed equidistanti,
+ * centrate nello schermo, lunghezze (quindi note) invariate. Verticali se ci stanno, altrimenti orizzontali.
+ */
+export function arrangeLayout(strings: Corda[], view: { w: number; h: number }, margin = { top: 80, bottom: 120, side: 24 }): Map<number, { a: Vec; b: Vec }> {
+  const out = new Map<number, { a: Vec; b: Vec }>();
+  if (!strings.length) return out;
+  const sorted = [...strings].sort((x, y) => x.freq - y.freq || dist(y.a, y.b) - dist(x.a, x.b));
+  const availH = view.h - margin.top - margin.bottom, availW = view.w - 2 * margin.side;
+  const maxLen = Math.max(...sorted.map(s => dist(s.a, s.b)));
+  const n = sorted.length;
+  const vertical = maxLen <= availH || availH >= availW;
+  if (vertical) {
+    const gap = Math.min(90, availW / n);
+    const x0 = view.w / 2 - (gap * (n - 1)) / 2, cy = margin.top + availH / 2;
+    sorted.forEach((s, i) => { const L = dist(s.a, s.b), x = x0 + gap * i; out.set(s.id, { a: { x, y: cy - L / 2 }, b: { x, y: cy + L / 2 } }); });
+  } else {
+    const gap = Math.min(70, availH / n);
+    const y0 = margin.top + availH / 2 - (gap * (n - 1)) / 2, cx = view.w / 2;
+    sorted.forEach((s, i) => { const L = dist(s.a, s.b), y = y0 + gap * i; out.set(s.id, { a: { x: cx - L / 2, y }, b: { x: cx + L / 2, y } }); });
+  }
+  return out;
+}
+
 export interface SceneData { strings: Corda[]; nextId: number; nextGroup: number }
 
 export class StringStore {
@@ -68,7 +116,8 @@ export class StringStore {
   private nextGroup = 1;
   constructor(public tuning: Tuning) {}
 
-  add(a: Vec, b: Vec): Corda {
+  add(a0: Vec, b0: Vec): Corda {
+    const { a, b } = snapEndpoints(a0, b0, this.tuning);
     const c: Corda = { id: this.nextId++, a: { ...a }, b: { ...b }, group: null, freq: 0 };
     c.freq = freqForLength(dist(a, b), this.tuning);
     this.strings.push(c);
@@ -95,9 +144,10 @@ export class StringStore {
     }
   }
 
-  setEndpoints(id: number, a: Vec, b: Vec): void {
+  setEndpoints(id: number, a0: Vec, b0: Vec, anchor: 'a' | 'b' = 'a'): void {
     const c = this.get(id);
     if (!c) return;
+    const { a, b } = snapEndpoints(a0, b0, this.tuning, anchor);
     c.a = { ...a }; c.b = { ...b };
     c.freq = freqForLength(dist(a, b), this.tuning);
   }

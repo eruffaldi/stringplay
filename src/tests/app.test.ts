@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { segIntersect, pointSegDist, pointInPolygon, mapCover } from '../core/geometry';
-import { StringStore, freqForLength, quantize, freqToMidi, noteName, Tuning } from '../core/strings';
+import { StringStore, freqForLength, quantize, freqToMidi, noteName, Tuning, snapEndpoints, arrangeLayout } from '../core/strings';
 import { karplusStrong, mulberry32 } from '../core/synth';
-import { HandGesture, extendedFingers, mouthOpen, headRoll, palmFacing, isUserLeft, LM } from '../core/gestures';
-import { PalmMenu, layoutFan } from '../core/palmmenu';
+import { HandGesture, extendedFingers, mouthOpen, headRoll, palmFacing, isUserLeft, imageChiralityLeft, LM } from '../core/gestures';
+import { PalmMenu, layoutFan, layoutRings } from '../core/palmmenu';
 import { Recorder, Player, eventsInWindow, NoteEvent } from '../core/recorder';
 import { Interaction } from '../core/interaction';
 import { encodePayload, decodePayload } from '../core/payload';
@@ -282,8 +282,11 @@ describe('Menu sul palmo e corda a due mani', () => {
     // mano di taglio: nocche allineate col polso → nessuna decisione
     const edge = lm.map(p => ({ x: 0.5 + (p.x - 0.5) * 0.05, y: p.y }));
     expect(palmFacing(edge, true)).toBe(false);
-    expect(isUserLeft('Right', true)).toBe(true);
-    expect(isUserLeft('Right', false)).toBe(false);
+    expect(isUserLeft('Left')).toBe(true);
+    expect(isUserLeft('Right')).toBe(false);
+    // con la camera frontale la geometria dell'immagine è invertita rispetto all'etichetta
+    expect(imageChiralityLeft('Left', true)).toBe(false);
+    expect(imageChiralityLeft('Left', false)).toBe(true);
   });
   it('SSR-MENU-1 ventaglio sopra il palmo, dentro lo schermo', () => {
     const pos = layoutFan({ x: 20, y: 60 }, 7, 140, { w: 400, h: 800 }, 30);
@@ -328,5 +331,87 @@ describe('Menu sul palmo e corda a due mani', () => {
     it2.end('R');
     expect(store.strings.length).toBe(1);
     expect(store.strings[0].a).toEqual({ x: 10, y: 50 });
+  });
+});
+
+describe('v0.4: conferma, riordino, note standard', () => {
+  const mkHands = () => {
+    const store = new StringStore(T);
+    const log: string[] = [];
+    const it = new Interaction(store, { pluck: () => {}, changed: r => log.push(r) });
+    it.begin('L', { x: 0, y: 0 }, 0, 'draw', true, 700);
+    it.begin('R', { x: 300, y: 0 }, 0, 'draw', true, 700);
+    it.update('L', { x: 0, y: 100 }); it.update('R', { x: 300, y: 100 });
+    return { store, log, it };
+  };
+  it('SSR-INT-6 aprire una mano avvia il conto alla rovescia, poi la corda si fissa', () => {
+    const { store, it } = mkHands();
+    it.end('L', 1000);
+    expect(store.strings.length).toBe(0);
+    it.update('L', { x: 50, y: 500 }); // la mano aperta si muove: il capo resta fermo
+    it.update('R', { x: 320, y: 120 }); // l'altra mano continua a tendere
+    expect(it.committing(1350)[0].progress).toBeCloseTo(0.5);
+    expect(it.tick(1600).length).toBe(0);
+    const made = it.tick(1700);
+    expect(made.length).toBe(1);
+    expect(store.strings[0].a).toEqual({ x: 0, y: 100 });
+    expect(store.strings[0].b).toEqual({ x: 320, y: 120 });
+    expect(it.ops.size).toBe(0);
+    it.end('R', 1800); // rilascio tardivo: nessun effetto
+    expect(store.strings.length).toBe(1);
+  });
+  it('SSR-INT-6 aprire anche la seconda mano entro il tempo annulla', () => {
+    const { store, log, it } = mkHands();
+    it.end('R', 1000);
+    it.end('L', 1300);
+    expect(it.tick(5000).length).toBe(0);
+    expect(store.strings.length).toBe(0);
+    expect(log).toContain('cancel');
+    expect(it.begin('R', { x: 0, y: 0 }, 6000, 'draw', true, 700)).not.toBeNull();
+  });
+  it('SSR-STR-5 note standard: lunghezza agganciata alla nota', () => {
+    const t: Tuning = { ...T, scale: 'libera', snap: true };
+    const { a, b } = snapEndpoints({ x: 0, y: 0 }, { x: 0, y: 290 }, t);
+    expect(a).toEqual({ x: 0, y: 0 });
+    const f = freqForLength(b.y, t);
+    expect(Math.abs(freqToMidi(f) - Math.round(freqToMidi(f)))).toBeLessThan(1e-6);
+    expect(b.y).toBeCloseTo((t.refLength * t.baseFreq) / f, 6);
+    const s = new StringStore(t);
+    const c = s.add({ x: 0, y: 0 }, { x: 290, y: 0 });
+    expect(c.b.x).toBeCloseTo(b.y, 6);
+    // accordatura chitarra: solo Mi La Re Sol Si
+    const g = freqForLength(300, { ...T, scale: 'chitarra', root: 5 });
+    expect([2, 4, 7, 9, 11]).toContain(((Math.round(freqToMidi(g)) % 12) + 12) % 12);
+  });
+  it('SSR-STR-6 riordino: dal grave all\'acuto, lunghezze invariate, dentro lo schermo', () => {
+    const s = new StringStore(T);
+    s.add({ x: 10, y: 10 }, { x: 200, y: 300 });
+    s.add({ x: 500, y: 500 }, { x: 600, y: 520 });
+    s.add({ x: 50, y: 400 }, { x: 300, y: 380 });
+    const L = new Map(s.strings.map(c => [c.id, Math.hypot(c.b.x - c.a.x, c.b.y - c.a.y)]));
+    const out = arrangeLayout(s.strings, { w: 1200, h: 800 });
+    const placed = [...out.entries()].sort((p, q) => p[1].a.x - q[1].a.x);
+    const freqs = placed.map(([id]) => s.get(id)!.freq);
+    expect([...freqs].sort((x, y) => x - y)).toEqual(freqs);
+    for (const [id, e] of out) {
+      expect(Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y)).toBeCloseTo(L.get(id)!, 6);
+      expect(e.a.x).toBe(e.b.x); // verticali
+      expect(e.a.y).toBeGreaterThanOrEqual(80);
+    }
+  });
+  it('SSR-MENU-3 due archi e voce lenta per l\'azione distruttiva', () => {
+    const pos = layoutRings({ x: 500, y: 600 }, [5, 4], 150, 92, { w: 1000, h: 900 }, 30);
+    expect(pos.length).toBe(9);
+    const r = (p: { x: number; y: number }) => Math.hypot(p.x - 500, p.y - 600);
+    expect(r(pos[0])).toBeCloseTo(150); expect(r(pos[6])).toBeCloseTo(242);
+    const m = new PalmMenu(9, 30, 250, 350, 550, [5, 4]);
+    m.slow.add(8);
+    const view = { w: 1000, h: 900 }, palm = { x: 500, y: 600 };
+    m.update({ palm, handPx: 60, pointer: null, pinchStarted: false }, view, 0);
+    m.update({ palm, handPx: 60, pointer: null, pinchStarted: false }, view, 300);
+    const target = m.slots[8];
+    expect(m.update({ palm, handPx: 60, pointer: target, pinchStarted: true }, view, 600)).toBeNull(); // il pinch non basta
+    expect(m.update({ palm, handPx: 60, pointer: target, pinchStarted: false }, view, 1300)).toBeNull();
+    expect(m.update({ palm, handPx: 60, pointer: target, pinchStarted: false }, view, 2100)).toBe(8);
   });
 });

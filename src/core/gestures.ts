@@ -92,13 +92,16 @@ export function palmFacing(lm: LM[], isLeft: boolean, margin = 0.12): boolean {
 }
 
 /**
- * SSR-GES-4: mano reale dell'utente dall'etichetta MediaPipe.
- * MediaPipe assume un'immagine specchiata: con i fotogrammi grezzi della camera frontale le etichette sono invertite.
+ * SSR-GES-4: mano reale dell'utente dall'etichetta MediaPipe (verificato sul campo: con la camera frontale
+ * l'etichetta corrisponde alla mano reale).
  */
-export function isUserLeft(label: string, frontCamera: boolean): boolean {
-  const l = label.startsWith('Left');
-  return frontCamera ? !l : l;
-}
+export const isUserLeft = (label: string): boolean => label.startsWith('Left');
+
+/**
+ * Chiralità da usare per il verso del palmo nel fotogramma grezzo: con la camera frontale l'immagine della mano
+ * sinistra ha la geometria di una destra vista di fronte, quindi va invertita.
+ */
+export const imageChiralityLeft = (label: string, frontCamera: boolean): boolean => (frontCamera ? !isUserLeft(label) : isUserLeft(label));
 
 /** filtro esponenziale semplice per ridurre il tremolio dei landmark */
 export class Smoother {

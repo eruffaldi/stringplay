@@ -1,6 +1,6 @@
 # StringPlay — Corde Aeree / Air Strings
 
-**Emanuele Ruffaldi** · v0.3.0
+**Emanuele Ruffaldi** · v0.4.0
 
 ▶ **Prova / Try it:** https://eruffaldi.github.io/stringplay/
 
@@ -17,9 +17,12 @@ Un solo file HTML, nessun server necessario per la parte touch.
 - **Strumenti** (uguali per touch e mani): Suona · Disegna · Sposta/accorda · Cancella · Gruppo (lazo).
 - **Touch**: un dito suona/disegna; due dita in «Disegna» tendono una corda tra le dita; pressione lunga su una corda la afferra; doppio tocco la cancella.
 - **AR (pulsante «Attiva tracking»)**: MediaPipe Hand + Face Landmarker, marker e segmenti di mani e viso.
-  - **Menu sul palmo**: gira il palmo della mano sinistra verso la camera e compare un ventaglio (Suona, Disegna, Sposta, Cancella, Gruppo, Rec, Play); scegli con l'indice destro tenuto fermo su un'icona o con un pinch. La mano del menu si può cambiare nelle opzioni.
-  - **Nuova corda**: pinch con entrambe le mani, allarga, rilascia. Un pinch da solo resta in attesa (anello pulsante) e non crea nulla.
-  - Indice teso pizzica, mano aperta = strum con tutte le dita, pinch su una corda = afferra/sposta (sul capo la riaccorda), pugno = raccoglie e sposta un gruppo, palmo fermo = cancella.
+  - **Menu sul palmo**: gira il palmo della mano sinistra verso la camera e compare un ventaglio a due archi: dentro gli strumenti (Suona, Disegna, Sposta, Cancella, Gruppo), fuori i comandi (Riordina, Rec, Play, Pulisci). Scegli con l'indice destro tenuto fermo su un'icona o con un pinch; Pulisci vuole una permanenza più lunga e ignora il pinch. La mano del menu si può cambiare nelle opzioni.
+  - **Suona**: le mani suonano e basta. Indice teso pizzica, mano aperta = strum con tutte le dita.
+  - **Disegna**: pinch con entrambe le mani e allarga. Apri una mano: parte un conto alla rovescia di 0,7 s (anello verde) e la corda si fissa; apri anche l'altra prima della fine e la corda è annullata. Un pinch da solo resta in attesa e non crea nulla.
+  - **Sposta**: pinch su una corda = afferra/sposta (sul capo la riaccorda); pugno = raccoglie e sposta un gruppo. **Cancella**: pinch e passa sopra, oppure palmo fermo. **Gruppo**: pinch e lazo.
+- **Riordina** (dock, menu sul palmo, tasto `A`): corde in fila dalla più grave alla più acuta, note invariate. **Pulisci** (dock con due tocchi, menu sul palmo con permanenza lunga): cancella tutte le corde.
+- **Forza note standard** (opzioni): solo note esatte e lunghezza agganciata alla nota; scala «Chitarra» con le note delle corde a vuoto.
 - **Registrazione**: Rec, Play, Loop; gli eventi restano legati alle corde (se sposti o riaccordi, il playback segue la nota registrata).
 - **Persistenza**: scena, registrazione e opzioni in localStorage; export/import JSON.
 - **Bilingue**: italiano e inglese (pulsante IT/EN, menu Lingua nelle opzioni, tasto `L`); all'avvio segue la lingua del browser e poi ricorda la scelta. Anche i nomi delle note cambiano (Do/C).
@@ -64,7 +67,7 @@ scripts/e2e/menu.cjs   test end-to-end AR (Playwright): camera finta e mani simu
   core/palmmenu.ts     menu a ventaglio sul palmo (apertura, permanenza, pinch)
 ```
 
-**Strategia di payload: Base64** (opzione A, decodifica più rapida). Il bundle è ~49 KiB, quindi il guadagno di Base85 (~8%) sarebbe trascurabile. Il payload sta in `<script id="app-payload" type="text/plain">`, viene decodificato dopo `DOMContentLoaded` e caricato come modulo ES da Blob URL, così la shell e il CSS si disegnano subito.
+**Strategia di payload: Base64** (opzione A, decodifica più rapida). Il bundle è ~55 KiB, quindi il guadagno di Base85 (~8%) sarebbe trascurabile. Il payload sta in `<script id="app-payload" type="text/plain">`, viene decodificato dopo `DOMContentLoaded` e caricato come modulo ES da Blob URL, così la shell e il CSS si disegnano subito.
 
 Requisiti, tracciabilità test e rischi: vedi [SPEC.md](SPEC.md).
 

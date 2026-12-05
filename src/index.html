@@ -62,6 +62,8 @@ button, select, input { font: inherit; color: inherit; }
 .tool:hover { color: var(--ink); background: rgba(255,255,255,.05); }
 .tool[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent); }
 .tool.rec[aria-pressed="true"] { background: var(--rec); color: #fff; }
+.tool.danger.armed { background: var(--rec); color: #fff; }
+.tool.danger:hover { color: #ff9aa4; }
 #loopBtn[aria-pressed="true"], #playBtn[aria-pressed="true"] { background: rgba(242,181,68,.16); color: var(--accent); }
 .tool.rec svg circle { fill: var(--rec); }
 .tool.rec[aria-pressed="true"] svg circle { fill: #fff; }
@@ -116,7 +118,7 @@ button, select, input { font: inherit; color: inherit; }
 .empty p { margin: 8px 0 0; font-size: 15px; }
 
 @media (max-width: 640px) {
-  .brand small { max-width: 44vw; }
+  .brand small { max-width: 38vw; white-space: normal; line-height: 1.25; }
   .dock { flex-wrap: wrap; justify-content: center; width: calc(100vw - 24px); gap: 4px; }
   .dock .sep { display: none; }
   .group { flex: 1 1 100%; justify-content: space-between; }
@@ -169,6 +171,9 @@ button, select, input { font: inherit; color: inherit; }
   <div class="group">
     <button class="tool rec" id="recBtn" aria-pressed="false" data-i18n-title="tip_rec"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></svg><span data-i18n="rec"></span></button>
     <button class="tool" id="playBtn" aria-pressed="false" data-i18n-title="tip_playBtn" disabled><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg><span></span></button>
+    <button class="tool" id="dockArrange" data-i18n-title="tip_arrange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 3v18M10 5v14M15 7v10M20 9v6"/></svg><span data-i18n="arrange"></span></button>
+    <button class="tool danger" id="dockClear" data-i18n-title="tip_clear"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg><span data-i18n="clearAll"></span></button>
+    <div class="sep"></div>
     <button class="tool" id="loopBtn" aria-pressed="true" data-i18n-title="loop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 2l3 3-3 3M3 11V9a4 4 0 0 1 4-4h13M7 22l-3-3 3-3M21 13v2a4 4 0 0 1-4 4H4"/></svg><span data-i18n="loop"></span></button>
   </div>
   <div class="time" id="time"><b>0.0</b> / 0.0 s<i></i></div>
@@ -180,7 +185,9 @@ button, select, input { font: inherit; color: inherit; }
   <h3 data-i18n="secSound"></h3>
   <div class="row"><label for="oScale" data-i18n="scale"></label><select id="oScale">
     <option value="libera" data-i18n="sc_libera"></option><option value="cromatica" data-i18n="sc_cromatica"></option><option value="maggiore" data-i18n="sc_maggiore"></option>
-    <option value="minore" data-i18n="sc_minore"></option><option value="pentatonica" data-i18n="sc_pentatonica"></option><option value="blues" data-i18n="sc_blues"></option></select></div>
+    <option value="minore" data-i18n="sc_minore"></option><option value="pentatonica" data-i18n="sc_pentatonica"></option><option value="blues" data-i18n="sc_blues"></option><option value="chitarra" data-i18n="sc_chitarra"></option></select></div>
+  <div class="row"><label for="oSnap" data-i18n="snap"></label><input type="checkbox" class="switch" id="oSnap"></div>
+  <p class="note" data-i18n="snapNote"></p>
   <div class="row"><label for="oRoot" data-i18n="root"></label><select id="oRoot"></select></div>
   <div class="row"><label for="oPitch" data-i18n="pitch"></label><input type="range" id="oPitch" min="-12" max="12" step="1"><output id="vPitch"></output></div>
   <div class="row"><label for="oSustain" data-i18n="sustain"></label><input type="range" id="oSustain" min="0.6" max="5" step="0.1"><output id="vSustain"></output></div>

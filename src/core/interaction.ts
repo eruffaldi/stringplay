@@ -10,11 +10,11 @@ export type Op =
   | { kind: 'stretch'; id: number; end: 'a' | 'b' }
   | { kind: 'erase'; last: Vec }
   | { kind: 'lasso'; pts: Vec[] }
-  | { kind: 'pair'; other: string; pos: Vec; leader: boolean };
+  | { kind: 'pair'; other: string; pos: Vec; leader: boolean; commitMs: number; frozenAt?: number };
 
 export interface InteractionEvents {
   pluck(c: Corda, pos: number, vel: number, pointer: string): void;
-  changed(reason: 'add' | 'remove' | 'move' | 'group'): void;
+  changed(reason: 'add' | 'remove' | 'move' | 'group' | 'cancel' | 'arrange'): void;
 }
 
 export const MIN_LEN = 30;
@@ -56,7 +56,10 @@ export class Interaction {
 
   // ---------- operazioni di manipolazione (SSR-INT-2) ----------
   /** `pairOnly`: il disegno diventa corda solo se un secondo puntatore si aggancia (default per le mani) */
-  begin(id: string, p: Vec, tMs: number, tool: Tool = this.tool, pairOnly = false): Op | null {
+  begin(id: string, p: Vec, tMs: number, tool: Tool = this.tool, pairOnly = false, commitMs = 0): Op | null {
+    // un puntatore che ha già rilasciato una corda in conferma non ne apre un'altra
+    const cur = this.ops.get(id);
+    if (cur?.kind === 'pair' && cur.frozenAt != null) return null;
     let op: Op | null = null;
     switch (tool) {
       case 'draw': {
@@ -64,8 +67,8 @@ export class Interaction {
         const otherId = [...this.ops.entries()].find(([k, o]) => k !== id && o.kind === 'draw')?.[0];
         if (otherId) {
           const o = this.ops.get(otherId) as Extract<Op, { kind: 'draw' }>;
-          this.ops.set(otherId, { kind: 'pair', other: id, pos: { ...o.end }, leader: true });
-          op = { kind: 'pair', other: otherId, pos: { ...p }, leader: false };
+          this.ops.set(otherId, { kind: 'pair', other: id, pos: { ...o.end }, leader: true, commitMs });
+          op = { kind: 'pair', other: otherId, pos: { ...p }, leader: false, commitMs };
         } else op = { kind: 'draw', start: { ...p }, end: { ...p }, t0: tMs, pairOnly };
         break;
       }
@@ -114,7 +117,7 @@ export class Interaction {
     if (!op) return;
     switch (op.kind) {
       case 'draw': op.end = { ...p }; break;
-      case 'pair': op.pos = { ...p }; break;
+      case 'pair': if (op.frozenAt == null) op.pos = { ...p }; break;
       case 'move':
         this.store.moveBy(op.id, p.x - op.last.x, p.y - op.last.y);
         op.last = { ...p };
@@ -124,7 +127,7 @@ export class Interaction {
         const s = this.store.get(op.id);
         if (!s) break;
         const a = op.end === 'a' ? p : s.a, b = op.end === 'b' ? p : s.b;
-        if (dist(a, b) >= MIN_LEN) this.store.setEndpoints(s.id, a, b);
+        if (dist(a, b) >= MIN_LEN) this.store.setEndpoints(s.id, a, b, op.end === 'a' ? 'b' : 'a');
         this.ev.changed('move');
         break;
       }
@@ -140,7 +143,7 @@ export class Interaction {
     }
   }
 
-  end(id: string): Corda | null {
+  end(id: string, tMs = 0): Corda | null {
     const op = this.ops.get(id);
     this.ops.delete(id);
     if (!op) return null;
@@ -150,11 +153,15 @@ export class Interaction {
         return null;
       case 'pair': {
         const other = this.ops.get(op.other);
-        this.ops.delete(op.other);
-        if (other && other.kind === 'pair' && dist(op.pos, other.pos) >= MIN_LEN) {
-          const [a, b] = op.leader ? [op.pos, other.pos] : [other.pos, op.pos];
-          const c = this.store.add(a, b); this.ev.changed('add'); return c;
+        if (other && other.kind === 'pair' && op.commitMs > 0) {
+          // SSR-INT-6: con le mani la prima apertura avvia il conto alla rovescia, la seconda entro il tempo annulla
+          if (other.frozenAt != null) { this.ops.delete(op.other); this.ev.changed('cancel'); return null; }
+          op.frozenAt = tMs;
+          this.ops.set(id, op);
+          return null;
         }
+        this.ops.delete(op.other);
+        if (other && other.kind === 'pair') return this.commitPair(op, other);
         return null;
       }
       case 'lasso': {
@@ -169,6 +176,32 @@ export class Interaction {
       default: return null;
     }
   }
+
+  private commitPair(op: Extract<Op, { kind: 'pair' }>, other: Extract<Op, { kind: 'pair' }>): Corda | null {
+    if (dist(op.pos, other.pos) < MIN_LEN) return null;
+    const [a, b] = op.leader ? [op.pos, other.pos] : [other.pos, op.pos];
+    const c = this.store.add(a, b); this.ev.changed('add'); return c;
+  }
+
+  /** da chiamare a ogni frame: conferma le corde il cui conto alla rovescia è scaduto */
+  tick(tMs: number): Corda[] {
+    const out: Corda[] = [];
+    for (const [id, op] of [...this.ops.entries()]) {
+      if (op.kind !== 'pair' || op.frozenAt == null || tMs - op.frozenAt < op.commitMs) continue;
+      const other = this.ops.get(op.other);
+      this.ops.delete(id); this.ops.delete(op.other);
+      if (other && other.kind === 'pair') { const c = this.commitPair(op, other); if (c) out.push(c); }
+    }
+    return out;
+  }
+
+  /** corde in attesa di conferma: punto rilasciato e avanzamento 0..1 */
+  committing(tMs: number): { p: Vec; progress: number }[] {
+    return [...this.ops.values()].filter((o): o is Extract<Op, { kind: 'pair' }> => o.kind === 'pair' && o.frozenAt != null)
+      .map(o => ({ p: o.pos, progress: Math.min(1, (tMs - o.frozenAt!) / o.commitMs) }));
+  }
+
+  cancelAll(): void { this.ops.clear(); }
 
   cancel(id: string): void {
     const op = this.ops.get(id);
