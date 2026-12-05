@@ -1,0 +1,272 @@
+import { describe, it, expect } from 'vitest';
+import { segIntersect, pointSegDist, pointInPolygon, mapCover } from '../core/geometry';
+import { StringStore, freqForLength, quantize, freqToMidi, noteName, Tuning } from '../core/strings';
+import { karplusStrong, mulberry32 } from '../core/synth';
+import { HandGesture, extendedFingers, mouthOpen, headRoll, LM } from '../core/gestures';
+import { Recorder, Player, eventsInWindow, NoteEvent } from '../core/recorder';
+import { Interaction } from '../core/interaction';
+import { encodePayload, decodePayload } from '../core/payload';
+import { detectLang, t, missingKeys } from '../i18n';
+import { readFileSync } from 'node:fs';
+
+const T: Tuning = { refLength: 300, baseFreq: 220, scale: 'libera', root: 0 };
+
+describe('Geometria', () => {
+  it('SSR-GEO-1 intersezione segmenti incrociati e paralleli', () => {
+    const r = segIntersect({ x: 0, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }, { x: 10, y: 0 });
+    expect(r).not.toBeNull();
+    expect(r!.t).toBeCloseTo(0.5); expect(r!.u).toBeCloseTo(0.5);
+    expect(segIntersect({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 1 }, { x: 10, y: 1 })).toBeNull();
+    expect(segIntersect({ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 5, y: -1 }, { x: 5, y: 1 })).toBeNull();
+  });
+  it('SSR-GEO-2 distanza punto-segmento con clamp agli estremi', () => {
+    expect(pointSegDist({ x: 5, y: 3 }, { x: 0, y: 0 }, { x: 10, y: 0 })).toEqual({ d: 3, t: 0.5 });
+    expect(pointSegDist({ x: -4, y: 3 }, { x: 0, y: 0 }, { x: 10, y: 0 }).d).toBeCloseTo(5);
+  });
+  it('SSR-GEO-3 punto nel lazo', () => {
+    const sq = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }];
+    expect(pointInPolygon({ x: 5, y: 5 }, sq)).toBe(true);
+    expect(pointInPolygon({ x: 15, y: 5 }, sq)).toBe(false);
+  });
+  it('SSR-GEO-4 mapping object-fit cover con specchio', () => {
+    // video 4:3 in vista 16:9 → scala sulla larghezza, ritaglio verticale
+    const c = mapCover(0.5, 0.5, 640, 480, 1600, 900, false);
+    expect(c.x).toBeCloseTo(800); expect(c.y).toBeCloseTo(450);
+    const l = mapCover(0, 0, 640, 480, 1600, 900, false);
+    expect(l.x).toBeCloseTo(0); expect(l.y).toBeCloseTo(-150);
+    const m = mapCover(0, 0, 640, 480, 1600, 900, true);
+    expect(m.x).toBeCloseTo(1600);
+  });
+});
+
+describe('Corde e intonazione', () => {
+  it('SSR-STR-1 metà lunghezza = ottava sopra', () => {
+    const f1 = freqForLength(300, T), f2 = freqForLength(150, T);
+    expect(f1).toBeCloseTo(220); expect(f2 / f1).toBeCloseTo(2);
+    expect(freqForLength(1, T)).toBeLessThanOrEqual(1760);
+    expect(freqForLength(1e6, T)).toBeGreaterThanOrEqual(55);
+  });
+  it('SSR-STR-2 quantizzazione in scala', () => {
+    const f = quantize(450, 'pentatonica', 0); // vicino a La4 (pc 9) che è in pentatonica di Do
+    expect(Math.round(freqToMidi(f))).toBe(69);
+    const g = quantize(370, 'maggiore', 0); // Fa#4 non in Do maggiore → Fa o Sol
+    expect([65, 67]).toContain(Math.round(freqToMidi(g)));
+    expect(Number.isInteger(Math.round(freqToMidi(g) * 1000) / 1000)).toBe(true);
+    expect(noteName(440)).toBe('La4');
+  });
+  it('SSR-STR-3 lo spostamento trascina il gruppo', () => {
+    const s = new StringStore(T);
+    const a = s.add({ x: 0, y: 0 }, { x: 100, y: 0 });
+    const b = s.add({ x: 0, y: 50 }, { x: 100, y: 50 });
+    const c = s.add({ x: 0, y: 99 }, { x: 100, y: 99 });
+    s.group([a.id, b.id]);
+    s.moveBy(a.id, 10, 5);
+    expect(s.get(b.id)!.a).toEqual({ x: 10, y: 55 });
+    expect(s.get(c.id)!.a).toEqual({ x: 0, y: 99 });
+  });
+  it('SSR-STR-4 gruppo/separazione e serializzazione', () => {
+    const s = new StringStore(T);
+    const a = s.add({ x: 0, y: 0 }, { x: 100, y: 0 });
+    const b = s.add({ x: 0, y: 50 }, { x: 100, y: 50 });
+    s.group([a.id, b.id]);
+    expect(s.members(a.id).length).toBe(2);
+    s.ungroup(b.id);
+    expect(s.members(a.id).length).toBe(1);
+    const s2 = new StringStore(T); s2.load(JSON.parse(JSON.stringify(s.toJSON())));
+    expect(s2.strings.length).toBe(2);
+    expect(s2.add({ x: 0, y: 0 }, { x: 50, y: 0 }).id).toBeGreaterThan(b.id);
+    expect(() => s2.load({} as never)).toThrow();
+  });
+});
+
+describe('Sintesi Karplus-Strong', () => {
+  it('SSR-AUD-1 durata, ampiezza limitata e decadimento', () => {
+    const buf = karplusStrong(220, 44100, { pluckPos: 0.2, brightness: 0.7, sustain: 1.5 }, mulberry32(1));
+    expect(buf.length).toBeGreaterThan(44100);
+    let peak = 0; for (const x of buf) { expect(Number.isFinite(x)).toBe(true); peak = Math.max(peak, Math.abs(x)); }
+    expect(peak).toBeLessThanOrEqual(1.0001);
+    const rms = (a: number, b: number) => { let s = 0; for (let i = a; i < b; i++) s += buf[i] * buf[i]; return Math.sqrt(s / (b - a)); };
+    expect(rms(0, 4410)).toBeGreaterThan(rms(44100, 48510) * 5);
+  });
+  it('SSR-AUD-2 la periodicità corrisponde alla frequenza', () => {
+    const f = 330, sr = 44100;
+    const buf = karplusStrong(f, sr, { pluckPos: 0.3, brightness: 0.5, sustain: 2 }, mulberry32(7));
+    // autocorrelazione: picco al periodo atteso (±1.5%)
+    const start = 2000, n = 4000;
+    let bestLag = 0, best = -Infinity;
+    for (let lag = 60; lag < 250; lag++) {
+      let s = 0; for (let i = start; i < start + n; i++) s += buf[i] * buf[i + lag];
+      if (s > best) { best = s; bestLag = lag; }
+    }
+    expect(Math.abs(sr / bestLag - f) / f).toBeLessThan(0.015);
+  });
+});
+
+// mano sintetica: polso in basso, dita verso l'alto
+function hand(opts: { pinch?: boolean; fist?: boolean }): LM[] {
+  const lm: LM[] = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5 }));
+  lm[0] = { x: 0.5, y: 0.8 }; lm[9] = { x: 0.5, y: 0.6 };
+  const fingers = [[5, 6, 7, 8, 0.44], [9, 10, 11, 12, 0.5], [13, 14, 15, 16, 0.56], [17, 18, 19, 20, 0.62]] as const;
+  for (const [mcp, pip, dip, tip, x] of fingers) {
+    lm[mcp] = { x, y: 0.6 }; lm[pip] = { x, y: 0.5 };
+    if (opts.fist) { lm[dip] = { x, y: 0.58 }; lm[tip] = { x, y: 0.66 }; }
+    else { lm[dip] = { x, y: 0.43 }; lm[tip] = { x, y: 0.36 }; }
+  }
+  lm[1] = { x: 0.42, y: 0.75 }; lm[2] = { x: 0.38, y: 0.68 }; lm[3] = { x: 0.36, y: 0.6 };
+  lm[4] = opts.pinch ? { x: 0.445, y: 0.37 } : { x: 0.3, y: 0.55 };
+  return lm;
+}
+
+describe('Gesti', () => {
+  it('SSR-GES-1 dita estese vs pugno', () => {
+    expect(extendedFingers(hand({}))).toEqual([true, true, true, true]);
+    expect(extendedFingers(hand({ fist: true }))).toEqual([false, false, false, false]);
+  });
+  it('SSR-GES-2 pinch con isteresi e pose stabili', () => {
+    const g = new HandGesture(0.5);
+    let f = g.update(hand({}), 0);
+    expect(f.pinching).toBe(false);
+    f = g.update(hand({}), 200);
+    expect(f.pose).toBe('open');
+    f = g.update(hand({ pinch: true }), 230);
+    expect(f.pinchStarted).toBe(true); expect(f.pose).toBe('pinch');
+    f = g.update(hand({ pinch: true }), 260);
+    expect(f.pinchStarted).toBe(false);
+    f = g.update(hand({}), 290);
+    expect(f.pinchEnded).toBe(true);
+    g.update(hand({ fist: true }), 300);
+    f = g.update(hand({ fist: true }), 450);
+    expect(f.pose).toBe('fist');
+  });
+  it('SSR-FACE-1/2 bocca e inclinazione', () => {
+    const lm: LM[] = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5 }));
+    lm[10] = { x: 0.5, y: 0.2 }; lm[152] = { x: 0.5, y: 0.8 };
+    lm[13] = { x: 0.5, y: 0.6 }; lm[14] = { x: 0.5, y: 0.6 };
+    expect(mouthOpen(lm)).toBe(0);
+    lm[14] = { x: 0.5, y: 0.7 };
+    expect(mouthOpen(lm)).toBeGreaterThan(0.9);
+    lm[33] = { x: 0.4, y: 0.4 }; lm[263] = { x: 0.6, y: 0.4 };
+    expect(headRoll(lm)).toBeCloseTo(0);
+    lm[263] = { x: 0.6, y: 0.5 };
+    expect(headRoll(lm)).toBeGreaterThan(0.3);
+  });
+});
+
+describe('Registrazione e playback', () => {
+  const ev = (t: number): NoteEvent => ({ t, stringId: 1, freq: 220, vel: 1, pan: 0, pos: 0.5 });
+  it('SSR-REC-1 finestra di eventi con e senza loop', () => {
+    const evs = [ev(0), ev(100), ev(400)];
+    expect(eventsInWindow(evs, 500, -1, 150, false).length).toBe(2);
+    expect(eventsInWindow(evs, 500, 450, 620, true).map(e => e.t)).toEqual([0, 100]);
+    expect(eventsInWindow(evs, 500, 380, 1420, true).length).toBe(1 + 3 + 3); // 400 | 500,600,900 | 1000,1100,1400
+  });
+  it('SSR-REC-2 registrazione con tempi relativi e player che termina', () => {
+    const r = new Recorder();
+    r.record({ stringId: 1, freq: 1, vel: 1, pan: 0, pos: 0 }, 10); // ignorato: non in registrazione
+    r.start(1000);
+    r.record({ stringId: 1, freq: 220, vel: 1, pan: 0, pos: 0.5 }, 1100);
+    r.record({ stringId: 2, freq: 330, vel: 1, pan: 0, pos: 0.5 }, 1300);
+    r.stop(1350);
+    expect(r.events.map(e => e.t)).toEqual([100, 300]);
+    expect(r.length).toBe(550);
+    const p = new Player(); p.loop = false; p.start(0);
+    expect(p.tick(r, 150).due.length).toBe(1);
+    expect(p.tick(r, 400).due.length).toBe(1);
+    expect(p.tick(r, 600).ended).toBe(true);
+    expect(p.playing).toBe(false);
+  });
+});
+
+describe('Interazione', () => {
+  const mk = () => {
+    const store = new StringStore(T);
+    const log: string[] = [];
+    const it = new Interaction(store, { pluck: (c, pos, vel) => log.push(`pluck ${c.id} ${pos.toFixed(1)} ${vel > 0}`), changed: r => log.push(r) });
+    return { store, log, it };
+  };
+  it('SSR-INT-1 attraversare una corda la pizzica una volta (cooldown)', () => {
+    const { store, log, it } = mk();
+    store.add({ x: 0, y: 100 }, { x: 200, y: 100 });
+    it.pluckTrack('f', { x: 100, y: 80 }, 0);
+    it.pluckTrack('f', { x: 100, y: 120 }, 16);
+    it.pluckTrack('f', { x: 100, y: 80 }, 30); // ritorno entro il cooldown
+    expect(log.filter(l => l.startsWith('pluck')).length).toBe(1);
+    expect(log[0]).toBe('pluck 1 0.5 true');
+    it.pluckTrack('f', { x: 100, y: 120 }, 200);
+    expect(log.filter(l => l.startsWith('pluck')).length).toBe(2);
+  });
+  it('SSR-INT-2 disegno singolo, a due puntatori e minimo di lunghezza', () => {
+    const { store, it } = mk();
+    it.tool = 'draw';
+    it.begin('a', { x: 0, y: 0 }, 0); it.update('a', { x: 10, y: 0 }); it.end('a');
+    expect(store.strings.length).toBe(0);
+    it.begin('a', { x: 0, y: 0 }, 0); it.update('a', { x: 100, y: 0 }); it.end('a');
+    expect(store.strings.length).toBe(1);
+    it.begin('a', { x: 0, y: 200 }, 0); it.begin('b', { x: 50, y: 200 }, 10);
+    it.update('a', { x: 10, y: 300 }); it.update('b', { x: 300, y: 300 });
+    expect(it.previews().length).toBe(1);
+    it.end('b');
+    expect(store.strings.length).toBe(2);
+    expect(store.strings[1].a).toEqual({ x: 10, y: 300 });
+    expect(it.ops.size).toBe(0);
+  });
+  it('SSR-INT-2 estremo afferrato riaccorda, corpo afferrato sposta', () => {
+    const { store, it } = mk();
+    const c = store.add({ x: 0, y: 0 }, { x: 300, y: 0 });
+    const f0 = c.freq;
+    it.begin('p', { x: 298, y: 2 }, 0, 'move'); it.update('p', { x: 150, y: 0 }); it.end('p');
+    expect(store.get(c.id)!.freq).toBeCloseTo(f0 * 2);
+    it.begin('p', { x: 75, y: 3 }, 0, 'move'); it.update('p', { x: 75, y: 103 }); it.end('p');
+    expect(store.get(c.id)!.a.y).toBeCloseTo(100);
+  });
+  it('SSR-INT-3 gomma per attraversamento', () => {
+    const { store, it } = mk();
+    store.add({ x: 0, y: 100 }, { x: 200, y: 100 });
+    store.add({ x: 0, y: 300 }, { x: 200, y: 300 });
+    it.begin('e', { x: 100, y: 50 }, 0, 'erase'); it.update('e', { x: 100, y: 150 }); it.end('e');
+    expect(store.strings.length).toBe(1);
+  });
+  it('SSR-INT-4 lazo raggruppa, pugno raccoglie', () => {
+    const { store, it } = mk();
+    const a = store.add({ x: 0, y: 100 }, { x: 100, y: 100 });
+    const b = store.add({ x: 0, y: 120 }, { x: 100, y: 120 });
+    const c = store.add({ x: 0, y: 400 }, { x: 100, y: 400 });
+    it.begin('l', { x: -10, y: 80 }, 0, 'group');
+    for (const p of [{ x: 120, y: 80 }, { x: 120, y: 140 }, { x: -10, y: 140 }]) it.update('l', p);
+    it.end('l');
+    expect(store.get(a.id)!.group).not.toBeNull();
+    expect(store.get(a.id)!.group).toBe(store.get(b.id)!.group);
+    expect(store.get(c.id)!.group).toBeNull();
+    const d = store.add({ x: 300, y: 400 }, { x: 400, y: 400 });
+    it.beginGather('fist', { x: 200, y: 400 }, 120);
+    expect(store.get(c.id)!.group).toBe(store.get(d.id)!.group);
+    it.update('fist', { x: 200, y: 450 });
+    expect(store.get(d.id)!.a.y).toBe(450);
+  });
+});
+
+describe('Payload', () => {
+  it('SSR-PKG-1 codifica/decodifica base64 UTF-8', () => {
+    const src = 'console.log("corde à é 🎸")';
+    expect(decodePayload(encodePayload(src))).toBe(src);
+  });
+});
+
+describe('Interfaccia bilingue', () => {
+  it('SSR-I18N-1 lingua iniziale: preferenza salvata, poi browser', () => {
+    expect(detectLang('en', ['it-IT'])).toBe('en');
+    expect(detectLang(undefined, ['it-IT', 'en'])).toBe('it');
+    expect(detectLang(undefined, ['de-DE', 'fr'])).toBe('en');
+  });
+  it('SSR-I18N-2 traduzioni complete e sostituzione variabili', () => {
+    expect(missingKeys()).toEqual([]);
+    expect(t('recorded', { n: 3 }, 'en')).toBe('Recorded 3 notes');
+    expect(t('recorded', { n: 3 }, 'it')).toBe('Registrate 3 note');
+  });
+  it('SSR-I18N-3 ogni chiave usata nell\'HTML esiste nel dizionario', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const keys = [...html.matchAll(/data-i18n(?:-html|-title|-aria|-list)?="([^"]+)"/g)].map(m => m[1]);
+    expect(keys.length).toBeGreaterThan(40);
+    for (const k of keys) expect(t(k as never, {}, 'en'), k).not.toBe('');
+  });
+});

@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0c0e13">
+<meta name="author" content="Emanuele Ruffaldi">
+<title>Corde Aeree</title>
+<style>
+:root {
+  --bg: #0c0e13;
+  --ink: #eef0f4;
+  --muted: #9aa1ae;
+  --line: rgba(255,255,255,.10);
+  --glass: rgba(18,21,28,.72);
+  --glass-hi: rgba(34,39,50,.9);
+  --accent: #f2b544;
+  --accent-ink: #1b1406;
+  --rec: #ff4d5e;
+  --ok: #4fd1a5;
+  --r: 14px;
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink);
+  font: 14px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overscroll-behavior: none; }
+button, select, input { font: inherit; color: inherit; }
+#stage { position: fixed; inset: 0; }
+#video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .4s; }
+#video.on { opacity: .55; }
+#video.mirror { transform: scaleX(-1); }
+#canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+
+/* barra superiore */
+.top { position: fixed; top: calc(10px + var(--safe-t)); left: 12px; right: 12px; display: flex; gap: 10px; align-items: center; pointer-events: none; z-index: 5; }
+.brand { pointer-events: auto; padding: 8px 14px; border-radius: var(--r); background: var(--glass); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid var(--line); min-width: 0; }
+.brand b { font-family: ui-serif, Georgia, "Times New Roman", serif; font-weight: 600; font-size: 17px; letter-spacing: .2px; }
+.brand small { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spacer { flex: 1; }
+.pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--glass); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); cursor: pointer; white-space: nowrap; }
+.pill:hover { background: var(--glass-hi); }
+.pill.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 600; }
+.pill.live { background: rgba(79,209,165,.18); border-color: rgba(79,209,165,.5); }
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.icon-btn { width: 40px; padding: 0; justify-content: center; }
+.lang { font-size: 12px; font-weight: 700; letter-spacing: .04em; }
+
+/* dock inferiore */
+.dock { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(12px + var(--safe-b)); z-index: 5; display: flex; gap: 8px; align-items: center;
+  padding: 6px; border-radius: 20px; background: var(--glass); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid var(--line);
+  max-width: calc(100vw - 24px); overflow-x: auto; scrollbar-width: none; }
+.dock::-webkit-scrollbar { display: none; }
+.group { display: flex; gap: 2px; }
+.sep { width: 1px; align-self: stretch; background: var(--line); margin: 4px 2px; flex: none; }
+.tool { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 58px; height: 52px; padding: 0 6px; border: 0; border-radius: 14px;
+  background: transparent; cursor: pointer; color: var(--muted); flex: none; }
+.tool svg { width: 22px; height: 22px; }
+.tool span { font-size: 11px; }
+.tool:hover { color: var(--ink); background: rgba(255,255,255,.05); }
+.tool[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent); }
+.tool.rec[aria-pressed="true"] { background: var(--rec); color: #fff; }
+#loopBtn[aria-pressed="true"], #playBtn[aria-pressed="true"] { background: rgba(242,181,68,.16); color: var(--accent); }
+.tool.rec svg circle { fill: var(--rec); }
+.tool.rec[aria-pressed="true"] svg circle { fill: #fff; }
+.tool:disabled { opacity: .35; cursor: default; }
+.time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; min-width: 64px; text-align: center; flex: none; }
+.time b { color: var(--ink); font-weight: 600; }
+.time i { display: block; height: 3px; border-radius: 2px; background: var(--line); margin-top: 4px; overflow: hidden; font-style: normal; }
+.time i::after { content: ""; display: block; height: 100%; width: var(--p, 0%); background: var(--accent); }
+
+/* pannello opzioni */
+.sheet { position: fixed; z-index: 10; top: calc(10px + var(--safe-t)); right: 12px; bottom: calc(86px + var(--safe-b)); width: min(340px, calc(100vw - 24px));
+  background: rgba(16,19,26,.94); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--line); border-radius: 18px;
+  overflow-y: auto; padding: 14px 16px 18px; transform: translateX(calc(100% + 24px)); transition: transform .25s ease; }
+.sheet.open { transform: none; }
+.sheet h2 { font-family: ui-serif, Georgia, serif; font-weight: 600; font-size: 18px; margin: 2px 0 10px; display: flex; align-items: center; }
+.sheet h2 button { margin-left: auto; }
+.sheet h3 { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 18px 0 8px; font-weight: 600; }
+.row { display: flex; align-items: center; gap: 10px; min-height: 38px; }
+.row label { flex: 1; }
+.row output { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 42px; text-align: right; font-size: 12px; }
+.row input[type=range] { width: 130px; accent-color: var(--accent); }
+.row select { background: #1c212b; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+.switch { appearance: none; width: 40px; height: 24px; border-radius: 12px; background: #2a303b; position: relative; cursor: pointer; flex: none; transition: background .2s; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #cfd4dc; transition: transform .2s; }
+.switch:checked { background: var(--accent); }
+.switch:checked::after { transform: translateX(16px); background: #fff; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.btn { border: 1px solid var(--line); background: #1c212b; border-radius: 10px; padding: 8px 12px; cursor: pointer; }
+.btn:hover { background: #262c38; }
+.btn.danger { color: #ff9aa4; }
+.note { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+
+/* aiuto */
+.help { position: fixed; z-index: 12; inset: 0; display: none; place-items: center; background: rgba(5,6,9,.6); padding: 16px; }
+.help.open { display: grid; }
+.card { width: min(560px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; background: #12151c; border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; }
+.card h2 { font-family: ui-serif, Georgia, serif; font-weight: 600; margin: 0 0 4px; font-size: 22px; }
+.card p.sub { color: var(--muted); margin: 0 0 12px; }
+.card h4 { margin: 14px 0 6px; font-size: 13px; color: var(--accent); }
+.card ul { margin: 0; padding-left: 18px; }
+.card li { margin: 3px 0; }
+.card kbd { font: 12px ui-monospace, monospace; background: #1f2430; border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+
+.toast { position: fixed; z-index: 20; left: 50%; top: calc(70px + var(--safe-t)); transform: translate(-50%, -8px); opacity: 0; transition: .25s; pointer-events: none;
+  background: var(--glass-hi); border: 1px solid var(--line); border-radius: 12px; padding: 9px 14px; max-width: calc(100vw - 32px); text-align: center; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.err { border-color: rgba(255,77,94,.6); }
+
+.empty { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 1; text-align: center; color: var(--muted); padding: 0 24px; transition: opacity .3s; }
+.empty > div { max-width: 560px; }
+.empty > div > div { font-family: ui-serif, Georgia, serif; font-size: clamp(20px, 3.2vw, 28px); color: #c9ced7; }
+.empty p { margin: 8px 0 0; font-size: 15px; }
+
+@media (max-width: 640px) {
+  .brand small { max-width: 44vw; }
+  .dock { flex-wrap: wrap; justify-content: center; width: calc(100vw - 24px); gap: 4px; }
+  .dock .sep { display: none; }
+  .group { flex: 1 1 100%; justify-content: space-between; }
+  .group + .sep + .group { flex: 1 1 auto; justify-content: flex-start; }
+  .tool { min-width: 0; flex: 1; height: 48px; }
+  .tool span { font-size: 10px; }
+  .time { flex: 1; }
+  .sheet { bottom: calc(132px + var(--safe-b)); }
+  .pill .lbl { display: none; }
+  .pill { padding: 0 12px; }
+}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="video" playsinline muted class="mirror"></video>
+  <canvas id="canvas" data-i18n-aria="canvasLabel"></canvas>
+</div>
+
+<div class="empty" id="empty">
+  <div>
+    <div data-i18n="emptyTitle"></div>
+    <p data-i18n="emptyBody"></p>
+  </div>
+</div>
+
+<header class="top">
+  <div class="brand"><b data-i18n="appName"></b><small id="byline">Emanuele Ruffaldi</small></div>
+  <div class="spacer"></div>
+  <button class="pill primary" id="trackBtn" data-i18n-title="trackTitle">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 11V6a1.5 1.5 0 0 1 3 0v4m0-1V4.5a1.5 1.5 0 0 1 3 0V10m0-4a1.5 1.5 0 0 1 3 0v5m0-3a1.5 1.5 0 0 1 3 0v6a7 7 0 0 1-7 7h-1a7 7 0 0 1-5.6-2.8L4 14.5a1.6 1.6 0 0 1 2.5-2L7 13"/></svg>
+    <span class="lbl" id="trackLbl"></span>
+  </button>
+  <button class="pill icon-btn lang" id="langBtn" data-i18n-title="langTitle">EN</button>
+  <button class="pill icon-btn" id="helpBtn" data-i18n-title="help" data-i18n-aria="help">?</button>
+  <button class="pill icon-btn" id="optBtn" data-i18n-title="options" data-i18n-aria="options">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+  </button>
+</header>
+
+<nav class="dock" data-i18n-aria="toolsLabel">
+  <div class="group" id="tools">
+    <button class="tool" data-tool="play" aria-pressed="true" data-i18n-title="tip_play"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8c6 3 12 3 18 0M3 16c6-3 12-3 18 0"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg><span data-i18n="tool_play"></span></button>
+    <button class="tool" data-tool="draw" aria-pressed="false" data-i18n-title="tip_draw"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/><path d="M6.5 17.5 17.5 6.5"/></svg><span data-i18n="tool_draw"></span></button>
+    <button class="tool" data-tool="move" aria-pressed="false" data-i18n-title="tip_move"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M3 12h18M12 3l-3 3m3-3 3 3M12 21l-3-3m3 3 3-3M3 12l3-3m-3 3 3 3M21 12l-3-3m3 3-3 3"/></svg><span data-i18n="tool_move"></span></button>
+    <button class="tool" data-tool="erase" aria-pressed="false" data-i18n-title="tip_erase"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m16 3 5 5-11 11H5l-2-2 13-14ZM9 21h12M10 9l5 5"/></svg><span data-i18n="tool_erase"></span></button>
+    <button class="tool" data-tool="group" aria-pressed="false" data-i18n-title="tip_group"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2.5"><rect x="3" y="4" width="18" height="16" rx="5"/></svg><span data-i18n="tool_group"></span></button>
+  </div>
+  <div class="sep"></div>
+  <div class="group">
+    <button class="tool rec" id="recBtn" aria-pressed="false" data-i18n-title="tip_rec"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></svg><span data-i18n="rec"></span></button>
+    <button class="tool" id="playBtn" aria-pressed="false" data-i18n-title="tip_playBtn" disabled><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg><span></span></button>
+    <button class="tool" id="loopBtn" aria-pressed="true" data-i18n-title="loop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 2l3 3-3 3M3 11V9a4 4 0 0 1 4-4h13M7 22l-3-3 3-3M21 13v2a4 4 0 0 1-4 4H4"/></svg><span data-i18n="loop"></span></button>
+  </div>
+  <div class="time" id="time"><b>0.0</b> / 0.0 s<i></i></div>
+</nav>
+
+<aside class="sheet" id="sheet" data-i18n-aria="options">
+  <h2><span data-i18n="options"></span> <button class="pill icon-btn" id="closeOpt" data-i18n-aria="close">✕</button></h2>
+
+  <h3 data-i18n="secSound"></h3>
+  <div class="row"><label for="oScale" data-i18n="scale"></label><select id="oScale">
+    <option value="libera" data-i18n="sc_libera"></option><option value="cromatica" data-i18n="sc_cromatica"></option><option value="maggiore" data-i18n="sc_maggiore"></option>
+    <option value="minore" data-i18n="sc_minore"></option><option value="pentatonica" data-i18n="sc_pentatonica"></option><option value="blues" data-i18n="sc_blues"></option></select></div>
+  <div class="row"><label for="oRoot" data-i18n="root"></label><select id="oRoot"></select></div>
+  <div class="row"><label for="oPitch" data-i18n="pitch"></label><input type="range" id="oPitch" min="-12" max="12" step="1"><output id="vPitch"></output></div>
+  <div class="row"><label for="oSustain" data-i18n="sustain"></label><input type="range" id="oSustain" min="0.6" max="5" step="0.1"><output id="vSustain"></output></div>
+  <div class="row"><label for="oReverb" data-i18n="reverb"></label><input type="range" id="oReverb" min="0" max="1" step="0.05"><output id="vReverb"></output></div>
+  <div class="row"><label for="oVolume" data-i18n="volume"></label><input type="range" id="oVolume" min="0" max="1" step="0.05"><output id="vVolume"></output></div>
+  <div class="row"><label for="oNotes" data-i18n="showNotes"></label><input type="checkbox" class="switch" id="oNotes"></div>
+
+  <h3 data-i18n="secTracking"></h3>
+  <div class="row"><label for="oCamera" data-i18n="camera"></label><select id="oCamera"><option value="user" data-i18n="camFront"></option><option value="environment" data-i18n="camBack"></option></select></div>
+  <div class="row"><label for="oMirror" data-i18n="mirror"></label><input type="checkbox" class="switch" id="oMirror"></div>
+  <div class="row"><label for="oSens" data-i18n="sens"></label><input type="range" id="oSens" min="0" max="1" step="0.05"><output id="vSens"></output></div>
+  <div class="row"><label for="oHands" data-i18n="handMarks"></label><input type="checkbox" class="switch" id="oHands"></div>
+  <div class="row"><label for="oStrum" data-i18n="strum"></label><input type="checkbox" class="switch" id="oStrum"></div>
+  <div class="row"><label for="oPalm" data-i18n="palm"></label><input type="checkbox" class="switch" id="oPalm"></div>
+  <div class="row"><label for="oFist" data-i18n="fist"></label><input type="checkbox" class="switch" id="oFist"></div>
+
+  <h3 data-i18n="secFace"></h3>
+  <div class="row"><label for="oFace" data-i18n="face"></label><input type="checkbox" class="switch" id="oFace"></div>
+  <div class="row"><label for="oFaceMarks" data-i18n="faceMarks"></label><input type="checkbox" class="switch" id="oFaceMarks"></div>
+  <p class="note" data-i18n="faceNote"></p>
+
+  <h3 data-i18n="secScene"></h3>
+  <div class="row"><label for="oLang" data-i18n="language"></label><select id="oLang"><option value="it">Italiano</option><option value="en">English</option></select></div>
+  <div class="btns">
+    <button class="btn" id="demoBtn" data-i18n="demo"></button>
+    <button class="btn" id="exportBtn" data-i18n="export"></button>
+    <button class="btn" id="importBtn" data-i18n="import"></button>
+    <button class="btn danger" id="clearBtn" data-i18n="clearStrings"></button>
+    <button class="btn danger" id="clearRecBtn" data-i18n="clearRec"></button>
+  </div>
+  <input type="file" id="importFile" accept="application/json,.json" hidden>
+  <p class="note" id="about"></p>
+</aside>
+
+<div class="help" id="help" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+  <div class="card">
+    <h2 id="helpTitle" data-i18n="helpTitle"></h2>
+    <p class="sub" data-i18n="helpSub"></p>
+    <h4 data-i18n="helpTouch"></h4>
+    <ul data-i18n-list="helpTouchList"></ul>
+    <h4 data-i18n="helpHands"></h4>
+    <ul data-i18n-list="helpHandsList"></ul>
+    <h4 data-i18n="helpKeys"></h4>
+    <ul><li data-i18n-html="helpKeysLine"></li></ul>
+    <div class="btns" style="margin-top:14px"><button class="btn" id="closeHelp" data-i18n="gotIt"></button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<!--APP_PAYLOAD-->
+</body>
+</html>

@@ -1,0 +1,79 @@
+# Corde Aeree — Specifica requisiti, tracciabilità e rischi
+
+Autore: Emanuele Ruffaldi · Versione: 0.2.0
+
+## 1. Requisiti utente (UR)
+
+| ID | Requisito |
+|----|-----------|
+| UR-001 | L'utente disegna corde sullo schermo tirandole tra due punti (dita, mouse o mani) e le piazza dove vuole. |
+| UR-002 | L'utente suona le corde attraversandole con un dito, come corde di chitarra/arpa; l'altezza dipende dalla lunghezza. |
+| UR-003 | L'utente cancella, sposta, riaccorda e raggruppa le corde con gesti. |
+| UR-004 | Modalità touch (telefono/tablet/mouse) con una o due dita secondo lo strumento. |
+| UR-005 | Modalità AR: su pulsante si attiva la webcam e si vedono mani e viso con marker e segmenti; si interagisce con le mani. |
+| UR-006 | L'espressione del viso modula il suono (bocca → volume, inclinazione testa → vibrato). |
+| UR-007 | Registrazione e riproduzione (anche in loop) di ciò che si suona. |
+| UR-009 | Interfaccia bilingue italiano/inglese, commutabile in qualsiasi momento. |
+| UR-008 | Un solo file HTML con nome dell'autore, versione e pannello opzioni; funziona anche su cellulare. |
+
+## 2. Requisiti di sistema (SR)
+
+| ID | Requisito | Deriva da |
+|----|-----------|-----------|
+| SR-001 | Le corde sono segmenti con frequenza f = f₀·L₀/L, limitata a 55–1760 Hz e opzionalmente quantizzata a una scala. | UR-001, UR-002 |
+| SR-002 | Il suono è sintetizzato con Karplus-Strong (Web Audio), con brillantezza dalla velocità del gesto e timbro dalla posizione del pizzico. | UR-002 |
+| SR-003 | Un pizzico avviene quando la traiettoria di un puntatore attraversa una corda; cooldown 70 ms per coppia puntatore/corda. | UR-002 |
+| SR-004 | Strumenti: Suona, Disegna, Sposta, Cancella, Gruppo; comuni a touch e mani. | UR-003, UR-004 |
+| SR-005 | Tracking con MediaPipe Tasks Vision (Hand + Face Landmarker), caricato da CDN solo alla pressione di «Attiva tracking». | UR-005 |
+| SR-006 | Gesti mano: indice teso pizzica, pinch esegue lo strumento, pinch a due mani tende una corda, pugno raccoglie e sposta, palmo fermo cancella, mano aperta = strum. | UR-003, UR-005 |
+| SR-007 | Il viso produce guadagno 0.55–1.5 e vibrato 0–60 cent. | UR-006 |
+| SR-008 | La registrazione salva eventi (tempo, corda, frequenza, velocità, pan, posizione); il player li riemette con o senza loop. | UR-007 |
+| SR-009 | Il build produce un singolo HTML con bundle Base64 differito; scena, registrazione e opzioni persistono in localStorage ed esportabili in JSON. | UR-008 |
+| SR-011 | Tutti i testi (etichette, tooltip, aiuto, messaggi, nomi delle note Do/C) vengono da un dizionario it/en; lingua iniziale dalla preferenza salvata o dal browser (italiano → it, altrimenti en); pulsante IT/EN, menu nelle opzioni e tasto L. | UR-009 |
+| SR-010 | Layout responsive (dock su due righe sotto 640 px), safe-area iOS, nessuno scroll orizzontale. | UR-008 |
+
+## 3. Requisiti di sottosistema (SSR) e matrice di tracciabilità
+
+| SSR | Descrizione | SR | Test (`src/tests/app.test.ts`) |
+|-----|-------------|----|------|
+| SSR-GEO-1 | Intersezione segmento-segmento | SR-003 | `SSR-GEO-1 intersezione segmenti incrociati e paralleli` |
+| SSR-GEO-2 | Distanza punto-segmento | SR-004 | `SSR-GEO-2 distanza punto-segmento con clamp agli estremi` |
+| SSR-GEO-3 | Punto nel poligono (lazo) | SR-004 | `SSR-GEO-3 punto nel lazo` |
+| SSR-GEO-4 | Mapping landmark → schermo con object-fit cover e specchio | SR-005 | `SSR-GEO-4 mapping object-fit cover con specchio` |
+| SSR-STR-1 | Frequenza inversamente proporzionale alla lunghezza, con limiti | SR-001 | `SSR-STR-1 metà lunghezza = ottava sopra` |
+| SSR-STR-2 | Quantizzazione in scala e nomi delle note | SR-001 | `SSR-STR-2 quantizzazione in scala` |
+| SSR-STR-3 | Spostamento di gruppo | SR-004 | `SSR-STR-3 lo spostamento trascina il gruppo` |
+| SSR-STR-4 | Gruppi, separazione, serializzazione robusta | SR-004, SR-009 | `SSR-STR-4 gruppo/separazione e serializzazione` |
+| SSR-AUD-1 | Buffer KS finito, limitato, decrescente | SR-002 | `SSR-AUD-1 durata, ampiezza limitata e decadimento` |
+| SSR-AUD-2 | Intonazione KS entro ±1.5% | SR-002 | `SSR-AUD-2 la periodicità corrisponde alla frequenza` |
+| SSR-GES-1 | Dita estese / pugno | SR-006 | `SSR-GES-1 dita estese vs pugno` |
+| SSR-GES-2 | Pinch con isteresi, pose stabili 120 ms | SR-006 | `SSR-GES-2 pinch con isteresi e pose stabili` |
+| SSR-FACE-1/2 | Apertura bocca e roll della testa | SR-007 | `SSR-FACE-1/2 bocca e inclinazione` |
+| SSR-REC-1 | Finestra eventi con loop | SR-008 | `SSR-REC-1 finestra di eventi con e senza loop` |
+| SSR-REC-2 | Tempi relativi, fine riproduzione | SR-008 | `SSR-REC-2 registrazione con tempi relativi e player che termina` |
+| SSR-INT-1 | Pizzico per attraversamento con cooldown | SR-003 | `SSR-INT-1 attraversare una corda la pizzica una volta` |
+| SSR-INT-2 | Disegno singolo/due puntatori, stretch e move | SR-004, SR-006 | `SSR-INT-2 …` (2 test) |
+| SSR-INT-3 | Gomma per attraversamento | SR-004 | `SSR-INT-3 gomma per attraversamento` |
+| SSR-INT-4 | Lazo e pugno raggruppano | SR-004, SR-006 | `SSR-INT-4 lazo raggruppa, pugno raccoglie` |
+| SSR-I18N-1 | Scelta lingua iniziale | SR-011 | `SSR-I18N-1 lingua iniziale: preferenza salvata, poi browser` |
+| SSR-I18N-2 | Dizionari completi e speculari, variabili {n} | SR-011 | `SSR-I18N-2 traduzioni complete e sostituzione variabili` |
+| SSR-I18N-3 | Ogni chiave data-i18n dell'HTML esiste | SR-011 | `SSR-I18N-3 ogni chiave usata nell'HTML esiste nel dizionario` |
+| SSR-PKG-1 | Codifica/decodifica Base64 UTF-8 del payload | SR-009 | `SSR-PKG-1 codifica/decodifica base64 UTF-8` |
+
+SR-005, SR-006, SR-007 (parte DOM/camera) sono verificati end-to-end da `scripts/e2e/ar.cjs`: Chromium con camera finta, MediaPipe sostituito da `fake_mediapipe.mjs` che genera landmark scriptati (pinch che disegna una corda, indice che la attraversa, viso). Atteso: 1 corda creata, ≥1 pizzico registrato, nessun errore console. SR-010 verificato con screenshot Playwright a 1280×800 e iPhone 13 (overflow orizzontale = 0). Il tracking reale con i modelli MediaPipe va provato a mano su HTTPS.
+
+## 4. Rischi e mitigazioni
+
+| Rischio | Req | Mitigazione |
+|---------|-----|-------------|
+| La camera richiede contesto sicuro (HTTPS/localhost); in iframe o in anteprima può essere bloccata. | SR-005 | Tracking opzionale su pulsante; controllo `isSecureContext`; messaggi d'errore espliciti; l'app resta pienamente usabile in touch. Distribuzione consigliata via GitHub Pages. |
+| CDN MediaPipe o modelli (jsdelivr, storage.googleapis.com) irraggiungibili. | SR-005 | Caricamento solo su richiesta, errore gestito, nessun impatto sul resto; versione fissata 0.10.14. |
+| Carico CPU/GPU su telefoni. | SR-005 | Delegate GPU con fallback CPU; viso ogni 2 frame; inferenza solo su frame video nuovi; viso disattivabile. |
+| Falsi positivi dei gesti (pinch tremolante, cancellazioni involontarie). | SR-006 | Isteresi pinch, pose stabili 120 ms, smoothing esponenziale, cancellazione col palmo solo da fermo con indicatore di progresso; ogni gesto disattivabile. |
+| Policy autoplay dei browser. | SR-002 | AudioContext creato/ripreso al primo gesto dell'utente. |
+| Blocco del main thread nella sintesi. | SR-002 | Buffer KS cache-ati per (frequenza, velocità, posizione) con LRU 96; durata max 6 s. |
+| Clipping con molte corde insieme. | SR-002 | Compressore dinamico sul master. |
+| Salti di tracking che generano pizzichi spuri. | SR-003 | Spostamenti >400 px in un frame ignorati; cooldown per corda. |
+| localStorage assente (navigazione privata, iframe). | SR-009 | Tutti gli accessi in try/catch; export/import JSON come alternativa. |
+| Testo non tradotto o incompleto dopo modifiche future. | SR-011 | Test che confronta i dizionari it/en e verifica le chiavi usate nell'HTML. |
+| Parsing del payload Base64 blocca il primo render. | SR-009 | Payload in `<script type="text/plain">`, decodifica dopo DOMContentLoaded, caricamento come modulo da Blob URL. |

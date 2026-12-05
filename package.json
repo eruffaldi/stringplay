@@ -1,0 +1,22 @@
+{
+  "name": "stringplay",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && tsx scripts/bundle.ts",
+    "package": "tsx scripts/bundle.ts",
+    "dev": "tsx scripts/bundle.ts --watch",
+    "pages": "tsc --noEmit && vitest run && tsx scripts/bundle.ts --pages",
+    "e2e": "node scripts/e2e/ar.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.23.1",
+    "tsx": "4.19.1",
+    "typescript": "5.6.3",
+    "vitest": "2.1.4",
+    "@types/node": "22.10.2"
+  }
+}
