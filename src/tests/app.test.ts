@@ -3,7 +3,7 @@ import { segIntersect, pointSegDist, pointInPolygon, mapCover } from '../core/ge
 import { StringStore, freqForLength, quantize, freqToMidi, noteName, Tuning, snapEndpoints, arrangeLayout } from '../core/strings';
 import { karplusStrong, mulberry32 } from '../core/synth';
 import { HandGesture, extendedFingers, mouthOpen, headRoll, palmFacing, isUserLeft, imageChiralityLeft, LM } from '../core/gestures';
-import { PalmMenu, layoutFan, layoutRings } from '../core/palmmenu';
+import { PalmMenu, layoutFan, layoutRings, layoutSide } from '../core/palmmenu';
 import { Recorder, Player, eventsInWindow, NoteEvent } from '../core/recorder';
 import { Interaction } from '../core/interaction';
 import { encodePayload, decodePayload } from '../core/payload';
@@ -413,5 +413,32 @@ describe('v0.4: conferma, riordino, note standard', () => {
     expect(m.update({ palm, handPx: 60, pointer: target, pinchStarted: true }, view, 600)).toBeNull(); // il pinch non basta
     expect(m.update({ palm, handPx: 60, pointer: target, pinchStarted: false }, view, 1300)).toBeNull();
     expect(m.update({ palm, handPx: 60, pointer: target, pinchStarted: false }, view, 2100)).toBe(8);
+  });
+});
+
+describe('v0.5: menu sul lato opposto', () => {
+  it('SSR-MENU-4 colonne sul lato opposto alla mano, dentro lo schermo, strumenti verso il centro', () => {
+    const view = { w: 1280, h: 720 };
+    const pos = layoutSide('right', [5, 4], view, 28);
+    expect(pos.length).toBe(9);
+    for (const p of pos) { expect(p.x).toBeGreaterThan(640); expect(p.x).toBeLessThanOrEqual(1280 - 28); expect(p.y).toBeGreaterThan(84); expect(p.y).toBeLessThan(720 - 112); }
+    expect(pos[0].x).toBeLessThan(pos[5].x); // strumenti più interni dei comandi
+    const left = layoutSide('left', [5, 4], view, 28);
+    expect(Math.max(...left.map(p => p.x))).toBeLessThan(640);
+    // telefono in verticale basso: le voci si compattano ma non si sovrappongono
+    const small = layoutSide('right', [5, 4], { w: 390, h: 600 }, 28);
+    const col = small.slice(0, 5).map(p => p.y);
+    for (let i = 1; i < 5; i++) expect(col[i] - col[i - 1]).toBeGreaterThanOrEqual(56);
+  });
+  it('SSR-MENU-4 il lato si decide all\'apertura e non segue la mano', () => {
+    const m = new PalmMenu(9, 28, 250, 350, 550, [5, 4]);
+    const view = { w: 1000, h: 800 };
+    m.update({ palm: { x: 200, y: 400 }, handPx: 80, pointer: null, pinchStarted: false }, view, 0);
+    m.update({ palm: { x: 200, y: 400 }, handPx: 80, pointer: null, pinchStarted: false }, view, 300);
+    expect(m.side).toBe('right');
+    const before = m.slots.map(p => ({ ...p }));
+    m.update({ palm: { x: 700, y: 300 }, handPx: 80, pointer: null, pinchStarted: false }, view, 400);
+    expect(m.side).toBe('right');
+    expect(m.slots).toEqual(before);
   });
 });

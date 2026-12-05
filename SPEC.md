@@ -1,6 +1,6 @@
 # Corde Aeree — Specifica requisiti, tracciabilità e rischi
 
-Autore: Emanuele Ruffaldi · Versione: 0.4.0
+Autore: Emanuele Ruffaldi · Versione: 0.5.0
 
 ## 1. Requisiti utente (UR)
 
@@ -37,13 +37,14 @@ Autore: Emanuele Ruffaldi · Versione: 0.4.0
 | SR-008 | La registrazione salva eventi (tempo, corda, frequenza, velocità, pan, posizione); il player li riemette con o senza loop. | UR-007 |
 | SR-009 | Il build produce un singolo HTML con bundle Base64 differito; scena, registrazione e opzioni persistono in localStorage ed esportabili in JSON. | UR-008 |
 | SR-011 | Tutti i testi (etichette, tooltip, aiuto, messaggi, nomi delle note Do/C) vengono da un dizionario it/en; lingua iniziale dalla preferenza salvata o dal browser (italiano → it, altrimenti en); pulsante IT/EN, menu nelle opzioni e tasto L. | UR-009 |
-| SR-012 | Menu sul palmo: si apre se la mano del menu (sinistra di default, configurabile) è aperta con il palmo verso la camera per ≥250 ms, si chiude dopo 350 ms senza palmo; 7 voci a ventaglio (5 strumenti, Rec, Play) tenute nello schermo; scelta con l'indice dell'altra mano fermo 550 ms o con un pinch; pausa di 700 ms dopo ogni scelta; mentre è aperto le mani non suonano né modificano. | UR-010 |
+| SR-012 | Menu sul palmo: si apre se la mano del menu (sinistra di default, configurabile) è aperta con il palmo verso la camera per ≥250 ms, si chiude dopo 350 ms senza palmo; voci in colonne fisse sul lato opposto dello schermo rispetto alla mano del menu (lato deciso all'apertura; colonna interna: 5 strumenti; esterna: Riordina, Rec, Play, Pulisci), compattate in altezza sugli schermi bassi; scelta con l'indice dell'altra mano fermo 550 ms o con un pinch; pausa di 700 ms dopo ogni scelta; mentre è aperto le mani non suonano né modificano. | UR-010 |
 | SR-013 | Un pinch nel vuoto resta «in attesa» (anello pulsante con suggerimento) e diventa corda solo quando l'altra mano fa pinch; al rilascio la corda resta tra i due pinch. Il pinch su una corda la afferra/sposta/riaccorda. Opzione «Corda anche con una mano» per il vecchio comportamento. | UR-011 |
 | SR-014 | In «Suona» pinch, pugno e palmo non hanno effetto; restano il pizzico e il menu. Pugno attivo solo in Sposta/Gruppo, palmo fermo solo in Cancella. La corda a due mani nasce solo in «Disegna». | UR-012 |
 | SR-015 | Riordina: corde ordinate per frequenza crescente, parallele ed equidistanti (max 90 px), centrate, lunghezze e note invariate, verticali se ci stanno; transizione animata 450 ms. Pulsante nel dock, voce del menu sul palmo, tasto A. | UR-013 |
 | SR-016 | Conferma della corda a due mani: alla prima apertura il capo si blocca e parte un conto alla rovescia di 700 ms (anello verde), l'altra mano può ancora tendere; scaduto il tempo la corda è fissata. Se anche la seconda mano si apre prima, la corda è annullata (messaggio e vibrazione). Durante la costruzione il menu sul palmo non si apre. | UR-014 |
 | SR-017 | Pulisci: rimuove tutte le corde (la registrazione resta). Touch: due tocchi entro 2,5 s («Sicuro?»). AR: voce del menu che richiede 1,4 s di permanenza; il pinch non basta. | UR-015 |
 | SR-018 | «Forza note standard»: scala almeno cromatica e lunghezza agganciata alla nota esatta (capo fisso, l'altro scorre lungo la direzione), anche quando si allunga una corda; all'attivazione aggancia le corde esistenti. Nuova scala «Chitarra» (Mi La Re Sol Si, tonica ignorata). | UR-016 |
+| SR-019 | Viso disattivato di default (anche per opzioni salvate prima della v0.5): il modello Face Landmarker si scarica solo alla prima attivazione. | UR-006 |
 | SR-010 | Layout responsive (dock su due righe sotto 640 px), safe-area iOS, nessuno scroll orizzontale. | UR-008 |
 
 ## 3. Requisiti di sottosistema (SSR) e matrice di tracciabilità
@@ -81,9 +82,10 @@ Autore: Emanuele Ruffaldi · Versione: 0.4.0
 | SSR-STR-5 | Aggancio della lunghezza alla nota, scala chitarra | SR-018 | `SSR-STR-5 note standard: lunghezza agganciata alla nota` |
 | SSR-STR-6 | Layout di riordino | SR-015 | `SSR-STR-6 riordino: dal grave all'acuto, lunghezze invariate, dentro lo schermo` |
 | SSR-MENU-3 | Due archi, voce lenta per Pulisci | SR-017 | `SSR-MENU-3 due archi e voce lenta per l'azione distruttiva` |
+| SSR-MENU-4 | Colonne sul lato opposto, dentro lo schermo, lato fisso | SR-012 | `SSR-MENU-4 …` (2 test) |
 | SSR-PKG-1 | Codifica/decodifica Base64 UTF-8 del payload | SR-009 | `SSR-PKG-1 codifica/decodifica base64 UTF-8` |
 
-SR-005, SR-006, SR-012, SR-013 sono verificati end-to-end da `scripts/e2e/menu.cjs`: Chromium con camera finta e MediaPipe sostituito da `fake_mediapipe_live.mjs`, pilotato dal test con mani simulate. Controlli (17): palmo sinistro apre il menu, palmo destro e dorso no; scelta di «Disegna»; corda a due pinch fissata solo dopo il conto alla rovescia; doppia apertura annulla; pinch singolo non crea; in «Suona» pinch e pugno non aprono operazioni e l'indice pizzica; Riordina ordina dal grave all'acuto; Pulisci ignora una permanenza breve e scatta con quella lunga; nessun errore console. Il doppio tocco di «Pulisci» in touch è verificato con Playwright mobile. SR-010 verificato con screenshot Playwright a 1280×800 e iPhone 13 (overflow orizzontale = 0). Il tracking reale con i modelli MediaPipe va provato a mano su HTTPS.
+SR-005, SR-006, SR-012, SR-013 sono verificati end-to-end da `scripts/e2e/menu.cjs`: Chromium con camera finta e MediaPipe sostituito da `fake_mediapipe_live.mjs`, pilotato dal test con mani simulate. Controlli (19): palmo sinistro apre il menu sul lato destro dello schermo, palmo destro e dorso no; viso spento di default; scelta di «Disegna»; corda a due pinch fissata solo dopo il conto alla rovescia; doppia apertura annulla; pinch singolo non crea; in «Suona» pinch e pugno non aprono operazioni e l'indice pizzica; Riordina ordina dal grave all'acuto; Pulisci ignora una permanenza breve e scatta con quella lunga; nessun errore console. Il doppio tocco di «Pulisci» in touch è verificato con Playwright mobile. SR-010 verificato con screenshot Playwright a 1280×800 e iPhone 13 (overflow orizzontale = 0). Il tracking reale con i modelli MediaPipe va provato a mano su HTTPS.
 
 ## 4. Rischi e mitigazioni
 

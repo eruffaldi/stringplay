@@ -28,6 +28,26 @@ export function layoutRings(center: Vec, rings: number[], radius: number, ringGa
   return out.map(p => ({ x: p.x + dx, y: p.y + dy }));
 }
 
+/**
+ * SSR-MENU-4: menu sul lato opposto alla mano del menu, fermo, in colonne verticali.
+ * La prima colonna (rings[0], gli strumenti) sta verso il centro, le successive verso il bordo.
+ */
+export function layoutSide(side: 'left' | 'right', cols: number[], view: { w: number; h: number }, itemR: number,
+  margin = { top: 84, bottom: 112, edge: 22 }, colGap = 96): Vec[] {
+  const avail = Math.max(itemR * 4, view.h - margin.top - margin.bottom);
+  const maxN = Math.max(...cols);
+  const step = Math.min(86, maxN > 1 ? (avail - 2 * itemR - 20) / (maxN - 1) : 0);
+  const cy = margin.top + avail / 2;
+  const out: Vec[] = [];
+  const nCols = cols.length;
+  cols.forEach((n, c) => {
+    const fromEdge = margin.edge + itemR + (nCols - 1 - c) * colGap; // colonna 0 = la più interna
+    const x = side === 'right' ? view.w - fromEdge : fromEdge;
+    for (let i = 0; i < n; i++) out.push({ x, y: cy + (i - (n - 1) / 2) * step - 8 });
+  });
+  return out;
+}
+
 export interface MenuInput {
   /** palmo della mano del menu (null se non mostra il palmo) */
   palm: Vec | null;
@@ -54,6 +74,9 @@ export class PalmMenu {
 
   /** voci che richiedono una permanenza più lunga (azioni distruttive) */
   slow = new Set<number>();
+  /** 'side': colonne sul lato opposto dello schermo (default); 'fan': ventaglio attorno al palmo */
+  placement: 'side' | 'fan' = 'side';
+  side: 'left' | 'right' = 'right';
   slowDwellMs = 1400;
   constructor(public n: number, public itemR = 30, public openMs = 250, public closeMs = 350, public dwellMs = 550, public rings: number[] = [n]) {}
 
@@ -62,10 +85,15 @@ export class PalmMenu {
     if (inp.palm) {
       if (this.seenSince < 0) this.seenSince = t;
       this.lostSince = -1;
-      if (!this.open && t - this.seenSince >= this.openMs) { this.open = true; this.hover = -1; this.cooldownUntil = t + 200; }
+      if (!this.open && t - this.seenSince >= this.openMs) {
+        this.open = true; this.hover = -1; this.cooldownUntil = t + 200;
+        this.side = inp.palm.x < view.w / 2 ? 'right' : 'left'; // deciso all'apertura, poi fermo
+      }
       if (this.open) {
         this.anchor = inp.palm;
-        this.slots = layoutRings(inp.palm, this.rings, Math.max(150, inp.handPx * 2.3), 92, view, this.itemR);
+        this.slots = this.placement === 'side'
+          ? layoutSide(this.side, this.rings, view, this.itemR)
+          : layoutRings(inp.palm, this.rings, Math.max(150, inp.handPx * 2.3), 92, view, this.itemR);
       }
     } else {
       this.seenSince = -1;

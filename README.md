@@ -1,12 +1,12 @@
 # StringPlay — Corde Aeree / Air Strings
 
-**Emanuele Ruffaldi** · v0.4.0
+**Emanuele Ruffaldi** · v0.5.0
 
 ▶ **Prova / Try it:** https://eruffaldi.github.io/stringplay/
 
 > **EN** — Draw strings on screen and pluck them with your fingers (touch) or with your hands in front of the webcam (AR, MediaPipe). Move, retune, group and erase them with gestures; your face shapes the sound (open mouth = louder, tilted head = vibrato). Record and loop what you play. Single HTML file, Italian/English interface (IT/EN button or `L` key).
 
-Strumento a corde nello spazio: disegni corde sullo schermo, le pizzichi con le dita (touch) o con le mani davanti alla webcam (AR), le sposti, le riaccordi, le raggruppi, le cancelli, e registri quello che suoni per riascoltarlo in loop. Il viso modula l'espressione: bocca aperta alza il volume, testa inclinata aggiunge vibrato.
+Strumento a corde nello spazio: disegni corde sullo schermo, le pizzichi con le dita (touch) o con le mani davanti alla webcam (AR), le sposti, le riaccordi, le raggruppi, le cancelli, e registri quello che suoni per riascoltarlo in loop. Opzionalmente il viso modula l'espressione (spento di default): bocca aperta alza il volume, testa inclinata aggiunge vibrato.
 
 Un solo file HTML, nessun server necessario per la parte touch.
 
@@ -17,7 +17,7 @@ Un solo file HTML, nessun server necessario per la parte touch.
 - **Strumenti** (uguali per touch e mani): Suona · Disegna · Sposta/accorda · Cancella · Gruppo (lazo).
 - **Touch**: un dito suona/disegna; due dita in «Disegna» tendono una corda tra le dita; pressione lunga su una corda la afferra; doppio tocco la cancella.
 - **AR (pulsante «Attiva tracking»)**: MediaPipe Hand + Face Landmarker, marker e segmenti di mani e viso.
-  - **Menu sul palmo**: gira il palmo della mano sinistra verso la camera e compare un ventaglio a due archi: dentro gli strumenti (Suona, Disegna, Sposta, Cancella, Gruppo), fuori i comandi (Riordina, Rec, Play, Pulisci). Scegli con l'indice destro tenuto fermo su un'icona o con un pinch; Pulisci vuole una permanenza più lunga e ignora il pinch. La mano del menu si può cambiare nelle opzioni.
+  - **Menu sul palmo**: gira il palmo della mano sinistra verso la camera e il menu compare fermo sul lato opposto dello schermo, dove arriva comoda la mano destra: colonna interna con gli strumenti (Suona, Disegna, Sposta, Cancella, Gruppo), colonna esterna con i comandi (Riordina, Rec, Play, Pulisci). Scegli con l'indice destro tenuto fermo su un'icona o con un pinch; Pulisci vuole una permanenza più lunga e ignora il pinch. La mano del menu si può cambiare nelle opzioni.
   - **Suona**: le mani suonano e basta. Indice teso pizzica, mano aperta = strum con tutte le dita.
   - **Disegna**: pinch con entrambe le mani e allarga. Apri una mano: parte un conto alla rovescia di 0,7 s (anello verde) e la corda si fissa; apri anche l'altra prima della fine e la corda è annullata. Un pinch da solo resta in attesa e non crea nulla.
   - **Sposta**: pinch su una corda = afferra/sposta (sul capo la riaccorda); pugno = raccoglie e sposta un gruppo. **Cancella**: pinch e passa sopra, oppure palmo fermo. **Gruppo**: pinch e lazo.

@@ -35,6 +35,8 @@ const ok = (c, m) => { if (!c) { console.error('FAIL', m); process.exitCode = 1;
 
   await set([LEFT_OPEN]); await p.waitForTimeout(700);
   ok(await ev(() => window.__sp.menu.open), 'il palmo della mano sinistra apre il menu');
+  ok(await ev(() => window.__sp.menu.slots.every(p => p.x > innerWidth / 2)), 'il menu compare sul lato opposto (destro) dello schermo');
+  ok(!(await ev(() => document.getElementById('oFace').checked || document.getElementById('oFaceMarks').checked)), 'viso disattivato di default');
   await set([R(0.3, 0.6, 'open')]); await p.waitForTimeout(800);
   ok(!(await ev(() => window.__sp.menu.open)), 'il palmo della mano destra non apre il menu');
   await set([{ ...LEFT_OPEN, right: false }]); await p.waitForTimeout(800);
@@ -79,9 +81,13 @@ const ok = (c, m) => { if (!c) { console.error('FAIL', m); process.exitCode = 1;
   ok(await ev(() => window.__sp.inter.ops.size) === 0, 'in «Suona» il pugno non raccoglie corde');
   await set([]); await p.waitForTimeout(300);
   await p.keyboard.press('r');
-  for (let i = 0; i <= 12; i++) { await set([R(0.25 + i * 0.04, 0.55, 'point')]); await p.waitForTimeout(60); }
+  await set([]); await p.waitForTimeout(500);
+  // passi piccoli: un salto >400 px tra due fotogrammi viene scartato come perdita di tracking
+  const trace = [];
+  for (let i = 0; i <= 48; i++) { const k = i <= 24 ? i : 48 - i; await set([R(0.25 + k * 0.02, 0.55, 'point')]); await p.waitForTimeout(45); trace.push(await ev(() => [...window.__sp.hands.values()].map(h => h.pose + ':' + Math.round(h.tipP.x) + ':' + h.fistOp).join(',') + '|' + window.__sp.recorder.recording)); }
   await p.keyboard.press('r'); await p.waitForTimeout(300);
   const st = await ev(() => JSON.parse(localStorage.getItem('corde-aeree.v1')));
+  if (!st.rec.events.length) console.log('trace', trace.join(' ')), console.log('diag', JSON.stringify(st.scene.strings.map(c => [c.a, c.b])), await ev(() => [window.__sp.inter.tool, window.__sp.inter.ops.size]));
   ok(st.rec.events.length >= 1, `in «Suona» l'indice pizzica (${st.rec.events.length} note)`);
 
   // riordino e pulizia dal menu

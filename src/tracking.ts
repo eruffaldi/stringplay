@@ -22,7 +22,7 @@ export class Tracker {
   private frameNo = 0;
   private lastFace: LM[] | null = null;
   delegate = '';
-  useFace = true;
+  useFace = false;
 
   constructor(video: HTMLVideoElement) { this.video = video; }
 
@@ -56,9 +56,20 @@ export class Tracker {
         }
       };
       this.hand = await mk(mp.HandLandmarker, HAND_MODEL, { numHands: 2, minHandDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
-      onStatus(t('stFace'));
-      try { this.face = await mk(mp.FaceLandmarker, FACE_MODEL, { numFaces: 1 }); } catch { this.face = null; }
+      this.mk = (model: string) => mk(mp.FaceLandmarker, model, { numFaces: 1 });
     }
+    if (this.useFace) await this.ensureFace(onStatus);
+  }
+
+  private mk: ((model: string) => Promise<Landmarker>) | null = null;
+  private faceLoading = false;
+
+  /** SR-TRK-3: il modello del viso si scarica solo quando serve (viso disattivato di default) */
+  async ensureFace(onStatus: (s: string) => void = () => {}): Promise<void> {
+    if (this.face || this.faceLoading || !this.mk) return;
+    this.faceLoading = true;
+    onStatus(t('stFace'));
+    try { this.face = await this.mk(FACE_MODEL); } catch { this.face = null; } finally { this.faceLoading = false; }
   }
 
   stop(): void {

@@ -25,7 +25,7 @@ interface Options {
 }
 const DEFAULTS: Options = {
   scale: 'pentatonica', root: 0, pitch: 0, sustain: 2.2, reverb: 0.25, volume: 0.8, notes: true,
-  camera: 'user', mirror: true, sens: 0.5, hands: true, strum: true, palm: true, fist: true, face: true, faceMarks: true,
+  camera: 'user', mirror: true, sens: 0.5, hands: true, strum: true, palm: true, fist: true, face: false, faceMarks: false,
   palmMenu: true, menuHand: 'left', oneHandDraw: false, snap: false,
 };
 
@@ -37,6 +37,8 @@ function safeLoad(): { opts?: Partial<Options>; scene?: unknown; rec?: unknown }
 
 const saved = safeLoad();
 const opts: Options = { ...DEFAULTS, ...(saved.opts ?? {}) };
+// migrazione v0.5: il viso diventa disattivato di default anche per chi aveva salvato le opzioni precedenti
+if (((saved as { optsV?: number }).optsV ?? 0) < 5) { opts.face = false; opts.faceMarks = false; }
 
 const tuning = (): Tuning => ({ refLength: 320, baseFreq: 196 * Math.pow(2, opts.pitch / 12), scale: opts.scale, root: opts.root, snap: opts.snap });
 
@@ -80,7 +82,7 @@ let saveTimer = 0;
 function scheduleSave(): void {
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    try { localStorage.setItem(LS_KEY, JSON.stringify({ opts, scene: store.toJSON(), rec: { events: recorder.events, length: recorder.length } })); } catch { /* storage non disponibile */ }
+    try { localStorage.setItem(LS_KEY, JSON.stringify({ optsV: 5, opts, scene: store.toJSON(), rec: { events: recorder.events, length: recorder.length } })); } catch { /* storage non disponibile */ }
   }, 300);
 }
 
@@ -186,7 +188,7 @@ let faceMouth = 0, faceRoll = 0, exprGain = 1, exprVib = 0;
 type MenuAction = Tool | 'rec' | 'playback' | 'arrange' | 'clear';
 // arco interno: strumenti; arco esterno: comandi
 const MENU_ITEMS: MenuAction[] = ['play', 'draw', 'move', 'erase', 'group', 'arrange', 'rec', 'playback', 'clear'];
-const menu = new PalmMenu(MENU_ITEMS.length, 30, 250, 350, 550, [5, 4]);
+const menu = new PalmMenu(MENU_ITEMS.length, 28, 250, 350, 550, [5, 4]);
 menu.slow.add(MENU_ITEMS.indexOf('clear'));
 const COMMIT_MS = 700;
 let menuHandId: string | null = null;
@@ -515,6 +517,14 @@ function drawMenu(t: number): void {
   // alone sul palmo
   ctx.fillStyle = 'rgba(242,181,68,.12)';
   ctx.beginPath(); ctx.arc(menu.anchor.x, menu.anchor.y, 46, 0, Math.PI * 2); ctx.fill();
+  // pannello dietro le colonne
+  if (menu.slots.length) {
+    const xs = menu.slots.map(p => p.x), ys = menu.slots.map(p => p.y), r = menu.itemR;
+    const x0 = Math.min(...xs) - r - 16, x1 = Math.max(...xs) + r + 16, y0 = Math.min(...ys) - r - 14, y1 = Math.max(...ys) + r + 30;
+    ctx.fillStyle = 'rgba(12,14,19,.55)';
+    ctx.beginPath(); ctx.roundRect(x0, y0, x1 - x0, y1 - y0, 22); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.08)'; ctx.lineWidth = 1; ctx.stroke();
+  }
   menu.slots.forEach((p, i) => {
     const a = MENU_ITEMS[i];
     const active = a === inter.tool || (a === 'rec' && recorder.recording) || (a === 'playback' && player.playing);
@@ -651,7 +661,7 @@ function frame(): void {
 // aggancio per i test end-to-end (solo con ?debug nell'URL)
 if (/[?&]debug\b/.test(location.search)) {
   (window as unknown as Record<string, unknown>).__sp = {
-    menu, inter, store, MENU_ITEMS,
+    menu, inter, store, MENU_ITEMS, hands, recorder,
     toNorm(p: Vec) {
       const { w, h } = tracker.videoSize;
       const sc = Math.max(W / w, Hh / h), dw = w * sc, dh = h * sc;
@@ -723,8 +733,8 @@ async function toggleTracking(): Promise<void> {
   }
   starting = true; trackLbl.textContent = tr('trackStarting');
   try {
-    await tracker.start(opts.camera, s => toast(s, false, 8000));
     tracker.useFace = opts.face || opts.faceMarks;
+    await tracker.start(opts.camera, s => toast(s, false, 8000));
     video.classList.add('on'); applyMirror();
     trackBtn.classList.remove('primary'); trackBtn.classList.add('live');
     trackLbl.textContent = tr('trackLive');
@@ -795,8 +805,9 @@ bindCheck('oFist', 'fist');
 bindCheck('oPalmMenu', 'palmMenu');
 bindSelect('oMenuHand', 'menuHand', false, () => {});
 bindCheck('oOneHand', 'oneHandDraw');
-bindCheck('oFace', 'face', () => { tracker.useFace = opts.face || opts.faceMarks; if (!opts.face) audio.setExpression(1, 0); });
-bindCheck('oFaceMarks', 'faceMarks', () => { tracker.useFace = opts.face || opts.faceMarks; });
+const faceChanged = () => { tracker.useFace = opts.face || opts.faceMarks; if (tracker.useFace) void tracker.ensureFace(st => toast(st, false, 4000)); else faceScreen = null; };
+bindCheck('oFace', 'face', () => { faceChanged(); if (!opts.face) audio.setExpression(1, 0); });
+bindCheck('oFaceMarks', 'faceMarks', faceChanged);
 
 /** arpa di 7 corde: lunghezze calcolate per suonare gradi successivi della scala attiva */
 function demoHarp(): void {
@@ -888,7 +899,7 @@ requestAnimationFrame(frame);
 // aggancio per i test end-to-end (solo con ?debug nell'URL)
 if (/[?&]debug\b/.test(location.search)) {
   (window as unknown as Record<string, unknown>).__sp = {
-    menu, inter, store, MENU_ITEMS,
+    menu, inter, store, MENU_ITEMS, hands, recorder,
     toNorm(p: Vec) {
       const { w, h } = tracker.videoSize;
       const sc = Math.max(W / w, Hh / h), dw = w * sc, dh = h * sc;
